@@ -2,7 +2,8 @@
 // 作用：授权错误弹窗（零框架依赖，仿 Assets/Launcher 的纯 C# UI 写法，不挂脚本到 prefab）。
 // prefab：Resources/UIWindow/ExitErrorUI.prefab（根节点自带 Canvas，可独立显示）。
 // 层级：TipBg/m_tmp_TipTitle（标题 TMP）、TipBg/m_tmp_Content（内容 TMP）、TipBg/m_btn_Exit（退出按钮）。
-// 退出语义：点“退出应用”→ 冻结 Time.timeScale →（可选 onConfirm 钩子）→ 编辑器停播放 / 打包 Application.Quit；
+// 冻结语义：弹窗一显示（OnInit）即冻结 Time.timeScale，画面与逻辑立即静止；
+//          点“退出应用”→（可选 onConfirm 钩子）→ 编辑器停播放 / 打包 Application.Quit；
 //          弹窗自身永不 Close，置顶覆盖整个退出过程。退出动作内置，宿主无需再传 Application.Quit。
 
 using System;
@@ -47,6 +48,10 @@ namespace RockeyArm
             base.OnInit(param);
             _data = param as ExitPanelData;
 
+            // 弹窗显示即冻结时间：授权错误为致命错误，立即停止画面与逻辑，避免退出前仍在运行。
+            // 不影响交互：按钮点击走 EventSystem，不依赖 timeScale。
+            Time.timeScale = 0f;
+
             if (m_tmp_TipTitle != null)
             {
                 m_tmp_TipTitle.text = string.IsNullOrEmpty(_data?.title) ? "授权验证失败" : _data.title;
@@ -77,7 +82,7 @@ namespace RockeyArm
 
             _quitRequested = true;
 
-            // 时间完全冻结：退出流程期间画面与逻辑静止，不受看门狗/计时器干扰。
+            // 时间在弹窗显示（OnInit）时已冻结，这里再置一次仅为幂等兜底。
             // 不影响退出本身：Application.Quit 与编辑器停止播放均不依赖 timeScale。
             Time.timeScale = 0f;
 
