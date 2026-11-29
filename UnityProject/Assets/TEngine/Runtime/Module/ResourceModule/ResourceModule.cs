@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -181,9 +182,8 @@ namespace TEngine
             bool manifestEncrypted = GetManifestEncrypted(packageName);
 
             // 桌面多开：实例标识非空时，沙盒缓存与内置解包可写数据隔离到 instance-{InstanceId}/{packageName}。
-            string isolatedRoot = string.IsNullOrEmpty(InstanceId)
-                ? null
-                : $"{CacheRootHelper.GetDefaultCacheRoot()}/instance-{InstanceId}/{packageName}";
+            // App 版本线：缓存按版本线隔离到 appline-{版本}/{packageName}，避免覆盖安装残留的旧清单被新 exe 读到。
+            string isolatedRoot = BuildIsolatedRoot(packageName);
 
             // 单机运行模式
             if (playMode == EPlayMode.OfflinePlayMode)
@@ -264,6 +264,53 @@ namespace TEngine
             }
 
             return initializationOperation;
+        }
+
+        /// <summary>
+        /// 构建沙盒隔离根目录：App 版本线 + 桌面多开实例标识。
+        /// 版本线隔离保证覆盖安装残留的旧清单不会被新 exe 读到；实例隔离用于多开。
+        /// </summary>
+        private string BuildIsolatedRoot(string packageName)
+        {
+            var segments = new List<string>(2);
+            var appVersionLine = Settings.UpdateSetting != null ? Settings.UpdateSetting.GetAppVersionLine() : string.Empty;
+            if (!string.IsNullOrEmpty(appVersionLine))
+            {
+                segments.Add($"appline-{SanitizePathSegment(appVersionLine)}");
+            }
+
+            if (!string.IsNullOrEmpty(InstanceId))
+            {
+                segments.Add($"instance-{SanitizePathSegment(InstanceId)}");
+            }
+
+            if (segments.Count == 0)
+            {
+                return null;
+            }
+
+            segments.Add(packageName);
+            return $"{CacheRootHelper.GetDefaultCacheRoot()}/{string.Join("/", segments)}";
+        }
+
+        /// <summary>
+        /// 清理版本线目录名中的非法路径字符。
+        /// </summary>
+        private static string SanitizePathSegment(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            var invalid = Path.GetInvalidFileNameChars();
+            var builder = new System.Text.StringBuilder(value.Length);
+            foreach (var ch in value)
+            {
+                builder.Append(Array.IndexOf(invalid, ch) >= 0 ? '_' : ch);
+            }
+
+            return builder.ToString();
         }
 
         private FileSystemParameters CreateBuiltinFileSystemParameters(IBundleDecryptor decryptor, IBundleDecryptor archiveDecryptor, bool manifestEncrypted, string isolatedRoot)
@@ -459,6 +506,26 @@ namespace TEngine
         /// <param name="customPackageName">指定资源包的名称。不传使用默认资源包</param>
         public void ClearAllBundleFiles(string customPackageName = "")
             => ClearCacheFilesAsync(ClearCacheMethods.ClearAllBundleFiles, customPackageName);
+
+        public void ClearPackageVersionRecords()
+        {
+            var updateSetting = Settings.UpdateSetting;
+            if (updateSetting == null)
+            {
+                return;
+            }
+
+            foreach (var runtimePackage in updateSetting.GetEnabledRuntimePackages())
+            {
+                if (!runtimePackage.SaveVersion || string.IsNullOrEmpty(runtimePackage.VersionKey))
+                {
+                    continue;
+                }
+
+                // 只删键值，不删键定义：DownloadOver 阶段会按当前版本线重新写入。
+                Utility.PlayerPrefs.DeleteKey(runtimePackage.VersionKey);
+            }
+        }
 
         #region 资源回收
 

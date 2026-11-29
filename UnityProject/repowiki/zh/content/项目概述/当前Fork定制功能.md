@@ -63,6 +63,13 @@ GameModule.Resource.UnloadAsset(raw);
 - 打包窗口「高级」页「在构建输出目录生成 Catalog」开启后，构建完成时在 AB 输出目录额外生成 `BuiltinCatalog.bytes/json`，整目录复制即可用于 `OfflinePlayMode` 离线加载。
 - 修改任何加密密钥后必须烘焙到代码并重新构建资源，旧加密包与缓存不能混用。
 
+### 安装包版本与清单版本线
+
+- 安装包版本（`UpdateSetting.Version`，同时是 ProjectSettings 的 Version）统一在打包窗口「高级 / 版本号」编辑，是构建工具里的唯一写入口；编辑字段、打开窗口、每次构建三处共用 `ApplyAppVersion` 同步到 `UpdateSetting.Version` + `PlayerSettings.bundleVersion`。版本号语义为完整版本号（如 `1.2.5`），不使用范围表达式。
+- 该版本号同时是「App 版本线」，资源清单绑定到产出它的那一版 exe 基础包，五层兜底：① 构建单一入口 → ② 远端 URL 拼版本线（`.../{项目}/{平台}/{版本}/{包名}/`）→ ③ `PackageNote.appVersionLine` 校验（不匹配直接拒绝，旧清单无该字段时放行）→ ④ 沙盒根目录 `appline-{版本}/{包名}` → ⑤ 启动守卫 `AppVersionLineGuard` 在 `PlayerPrefs["TEngine.AppVersionLine"]` 不一致时自清理一次沙盒缓存与本地版本记录（首次运行只登记不清理），清理后不再走「远端失败回退本地版本」分支。
+- 版本记录的清理归 `IResourceModule.ClearPackageVersionRecords()` 所有，守卫不直接操作 `VersionKey`，外部不会再有第二处直接删版本记录的地方。
+- 详见 [Books/Fork/app-version-line.md](../../../../../Books/Fork/app-version-line.md)。
+
 ### 桌面多开缓存隔离
 
 桌面平台多进程同时运行时，通过命令行参数 `--yoo-instance <id>` 为每个进程隔离 YooAsset 缓存：`ResourceModule.InstanceId` 非空时，沙盒下载缓存与内置解包目录落到 `{DefaultCacheRoot}/instance-{id}/{PackageName}/`。不传参时目录结构与默认行为完全一致。仅在 `UNITY_STANDALONE || UNITY_EDITOR` 下生效，无跨进程文件锁，相同实例标识仍会冲突。

@@ -295,6 +295,13 @@ namespace TEngine
         void ClearAllBundleFiles(string customPackageName = "");
 
         /// <summary>
+        /// 清理全部资源包的本地版本记录（PlayerPrefs 中的 <c>VersionKey</c>）。
+        /// <para>用于 App 版本线切换后的自清理：清掉版本记录后，启动流程不会再回退到上一版本线的清单。
+        /// 实际执行时机由本模块负责，调用方不要自行操作 <c>VersionKey</c>。</para>
+        /// </summary>
+        void ClearPackageVersionRecords();
+
+        /// <summary>
         /// 资源下载器，用于下载当前资源版本所有的资源包文件。
         /// </summary>
         ResourceDownloaderOperation Downloader { get; set; }

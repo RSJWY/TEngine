@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Sirenix.OdinInspector;
 using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
+using TEngine.Editor;
 using UnityEditor;
 using UnityEngine;
 using YooAsset;
@@ -473,16 +474,24 @@ namespace TEngine
             }
         }
 
-        // 安装包版本不可在此覆盖：固定取 UpdateSetting.Version（已同步到 ProjectSettings 的 Version），
-        // 构建时写入 setup.iss 的 MyAppVersion。改版本请改 UpdateSetting。
-        [TabGroup("Pages", "安装包配置")]
-        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        // 安装包版本唯一入口：写入 UpdateSetting.Version，并同步 PlayerSettings.bundleVersion（ProjectSettings 的 Version）。
+        // 构建时 setup.iss 的 MyAppVersion 取自同一值，保证「UpdateSetting / ProjectSettings / 安装包」三者一致。
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
+        [LabelText("安装包版本")]
+        [Tooltip("完整版本号（如 1.2.5）。写入 UpdateSetting.Version 并同步到 ProjectSettings 的 Version（PlayerSettings.bundleVersion）；构建时作为 setup.iss 的 MyAppVersion，同时作为清单文件的 App 版本线。")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnAppVersionChanged))]
+        [SerializeField]
+        private string _appVersion = string.Empty;
+
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
         [ShowInInspector]
         [ReadOnly]
-        [LabelText("安装包版本")]
-        [Tooltip("固定取 UpdateSetting 的 Version（同步自 ProjectSettings 的 Version），构建时写入 setup.iss 的 MyAppVersion；要改版本请改 UpdateSetting")]
-        [ShowIf(nameof(IsInstallerEnabled))]
-        private string InstallerVersionText => InnoSetupBuilder.ResolveInstallerVersion(_cachedUpdateSetting);
+        [LabelText("ProjectSettings 版本")]
+        [Tooltip("ProjectSettings 当前 Version（PlayerSettings.bundleVersion），用于确认与上方是否一致")]
+        private string ProjectSettingsVersionText => PlayerSettings.bundleVersion;
 
         /// <summary>「从脚本提取」的读取来源。</summary>
         private enum IssExtractSource
@@ -1802,6 +1811,10 @@ namespace TEngine
                 ? $"资源包: {_cachedPackageSummary}"
                 : $"资源包: {packageName}");
 
+            // 构建前强制同步一次安装包版本：UpdateSetting / ProjectSettings / setup.iss / 清单版本线 共用一个值
+            ApplyAppVersion(_appVersion, log: false);
+            AddLog($"安装包版本: {_cachedUpdateSetting?.GetVersion() ?? PlayerSettings.bundleVersion}");
+
             if (string.IsNullOrWhiteSpace(config.PackageVersion))
             {
                 _packageVersion = BuildConfig.GetDefaultPackageVersion();
@@ -2181,6 +2194,7 @@ namespace TEngine
 
             ReloadRuntimePackageViews();
             RefreshCachedTexts();
+            SyncAppVersionOnLoad();
             _isLoadingSettings = false;
         }
 
@@ -2512,6 +2526,78 @@ namespace TEngine
             RefreshCachedTexts();
             Repaint();
         }
+
+        #region 安装包版本同步
+
+        /// <summary>
+        /// 用户在「高级/版本号」改安装包版本：写入 UpdateSetting.Version，并同步到 PlayerSettings.bundleVersion。
+        /// </summary>
+        private void OnAppVersionChanged()
+        {
+            if (_isLoadingSettings)
+            {
+                return;
+            }
+
+            ApplyAppVersion(_appVersion);
+            OnSettingsChanged();
+        }
+
+        /// <summary>
+        /// 把版本号写入 UpdateSetting 并同步 ProjectSettings。这是安装包版本的唯一写入口。
+        /// </summary>
+        /// <param name="version">完整版本号；为空时回落 UpdateSetting 默认版本。</param>
+        /// <param name="log">是否输出切换日志。</param>
+        private void ApplyAppVersion(string version, bool log = true)
+        {
+            var updateSetting = _cachedUpdateSetting ?? LoadUpdateSettingCached();
+            if (updateSetting == null)
+            {
+                return;
+            }
+
+            string before = updateSetting.GetVersion();
+            string normalized = updateSetting.SetVersion(version);
+            _appVersion = normalized;
+
+            // 复用 UpdateSetting 的统一同步入口，保证 UpdateSetting / ProjectSettings 一致
+            UpdateSettingEditor.SyncProjectInfoToPlayerSettings(updateSetting);
+
+            EditorUtility.SetDirty(updateSetting);
+            AssetDatabase.SaveAssets();
+
+            if (log && !string.Equals(before, normalized, StringComparison.Ordinal))
+            {
+                AddLog($"安装包版本：{before} → {normalized}（已同步 UpdateSetting 与 ProjectSettings）");
+            }
+        }
+
+        /// <summary>
+        /// 打开窗口/加载设置时对齐三处版本：以 UpdateSetting.Version 为权威源。
+        /// 若 ProjectSettings 被绕过工具直接改过，则回写 UpdateSetting，保证后续构建读到的是一致的值。
+        /// </summary>
+        private void SyncAppVersionOnLoad()
+        {
+            var updateSetting = _cachedUpdateSetting;
+            if (updateSetting == null)
+            {
+                _appVersion = PlayerSettings.bundleVersion ?? string.Empty;
+                return;
+            }
+
+            string settingVersion = updateSetting.GetVersion();
+            string playerVersion = PlayerSettings.bundleVersion ?? string.Empty;
+
+            if (!string.Equals(settingVersion, playerVersion, StringComparison.Ordinal))
+            {
+                Debug.LogWarning($"[BuildPipeline] 版本不一致：UpdateSetting={settingVersion}，ProjectSettings={playerVersion}。以 UpdateSetting 为准并回写 ProjectSettings。");
+            }
+
+            // 权威源是 UpdateSetting：一致性修复统一走 ApplyAppVersion（内置 no-op 判断）
+            ApplyAppVersion(settingVersion, log: false);
+        }
+
+        #endregion
 
         private void OnBuildTargetChanged()
         {

@@ -290,7 +290,14 @@ namespace TEngine
             buildParameters.BuildBundleType = GetBuildBundleType(buildPipeline);
             buildParameters.PackageName = runtimePackage.PackageName;
             buildParameters.PackageVersion = packageVersion;
-            buildParameters.PackageNote = JsonUtility.ToJson(new PackageMetadata { mode = Settings.UpdateSetting.BuildMode });
+            // 清单绑定 App 版本线：把产出这份清单的安装包版本写进 PackageNote，
+            // 运行时据此拒绝跨 exe 基础包使用清单（配合远端路径与沙盒目录的版本线隔离）。
+            buildParameters.PackageNote = JsonUtility.ToJson(new PackageMetadata
+            {
+                mode = Settings.UpdateSetting.BuildMode,
+                appVersionLine = Settings.UpdateSetting.GetAppVersionLine(),
+                buildTime = DateTime.UtcNow.ToString("o"),
+            });
             buildParameters.VerifyBuildingResult = config.VerifyBuildingResult;
             buildParameters.EnableSharePackRule = config.EnableSharePackRule;
             buildParameters.EnableAssetPathValidation = config.EnableAssetPathValidation;

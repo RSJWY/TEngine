@@ -12,6 +12,17 @@ namespace TEngine
     public class PackageMetadata
     {
         public string mode; // "dev" / "release"
+
+        /// <summary>
+        /// App 版本线：产出这份清单的安装包版本（即 UpdateSetting.Version）。
+        /// 运行时用它校验清单是否属于当前 exe 基础包，空值视为旧清单（不参与版本线校验）。
+        /// </summary>
+        public string appVersionLine;
+
+        /// <summary>
+        /// 构建时间（ISO 8601，UTC），仅用于排查，不参与校验。
+        /// </summary>
+        public string buildTime;
     }
 
     /// <summary>
@@ -342,7 +353,23 @@ namespace TEngine
 
         public string GetRemotePackageSubPath(string packageName)
         {
-            return NormalizePathSegment(packageName);
+            // App 版本线进远端子路径：.../{Project}/{Platform}/{AppVersionLine}/{Package}/
+            // 让新旧 exe 基础包各自请求独立目录，服务端指针物理隔离，无法互相串用。
+            var appVersionLine = GetAppVersionLine();
+            if (string.IsNullOrEmpty(appVersionLine))
+            {
+                return NormalizePathSegment(packageName);
+            }
+
+            return $"{NormalizePathSegment(appVersionLine)}/{NormalizePathSegment(packageName)}";
+        }
+
+        /// <summary>
+        /// 获取 App 版本线：当前安装包的版本号，清单只允许被同一版本线的 exe 使用。
+        /// </summary>
+        public string GetAppVersionLine()
+        {
+            return GetVersion();
         }
 
         public string GetPackageHostServerURL(string packageName)
@@ -555,6 +582,19 @@ namespace TEngine
         public string GetVersion()
         {
             return string.IsNullOrWhiteSpace(version) ? DefaultVersion : version.Trim();
+        }
+
+        /// <summary>
+        /// 设置项目版本号（与 GetVersion 配套）。
+        /// <para>调用方仍负责把返回值同步到 PlayerSettings.bundleVersion：编辑器侧请走
+        /// UpdateSettingEditor.SyncProjectInfoToPlayerSettings，保证 UpdateSetting 与 ProjectSettings 版本一致。</para>
+        /// </summary>
+        /// <param name="newVersion">新的完整版本号；为空时回退默认版本。</param>
+        /// <returns>规范化后的版本号。</returns>
+        public string SetVersion(string newVersion)
+        {
+            version = string.IsNullOrWhiteSpace(newVersion) ? DefaultVersion : newVersion.Trim();
+            return version;
         }
 
         public string GetResDownLoadPath()

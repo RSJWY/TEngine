@@ -86,6 +86,14 @@ namespace Procedure
         {
             var runtimePackages = GetRuntimePackages();
             var updatablePlayMode = IsUpdatablePlayMode();
+
+            // 清单版本线守卫：App 版本变化（覆盖安装/手工解压）时先清掉上一版本线的本地缓存与版本记录，
+            // 否则旧清单会被当成当前 exe 的清单使用。清理后本地版本记录为空，不再走“回退本地版本”分支。
+            if (AppVersionLineGuard.EnsureCurrentLine())
+            {
+                Log.Warning("已切换 App 版本线，本回合不使用本地版本回退。");
+            }
+
             Log.Info($"开始更新资源清单，共 {runtimePackages.Count} 个包：{GetPackageNamesLogText(runtimePackages)}");
 
             foreach (var runtimePackage in runtimePackages)
@@ -196,6 +204,16 @@ namespace Procedure
                     try
                     {
                         var metadata = JsonUtility.FromJson<TEngine.PackageMetadata>(packageNote);
+
+                        // 校验清单版本线：清单必须由同一版 exe 基础包产出，避免跨 exe 串用。
+                        if (!AppVersionLineGuard.IsManifestCompatible(metadata))
+                        {
+                            string lineError = $"资源清单版本线不匹配！\\n\\n包名：{runtimePackage.PackageName}\\n当前 exe 版本线：{AppVersionLineGuard.GetExpectedLine()}\\n清单版本线（{(metadata == null || string.IsNullOrEmpty(metadata.appVersionLine) ? "无" : metadata.appVersionLine)}）\\n\\n请重新安装与当前 exe 匹配的资源包，或更新 exe。";
+                            Log.Error(lineError);
+                            LauncherMgr.ShowMessageBox(lineError, Application.Quit);
+                            return;
+                        }
+
                         var exeBuildMode = Settings.UpdateSetting.BuildMode;
                         if (metadata != null && !string.IsNullOrEmpty(metadata.mode) &&
                             !string.Equals(metadata.mode, exeBuildMode, StringComparison.OrdinalIgnoreCase))
