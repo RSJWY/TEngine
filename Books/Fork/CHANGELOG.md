@@ -2,6 +2,10 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-05
+
+- 修复版本线切换时旧缓存目录残留：`AppVersionLineGuard` 原先委托的 `ClearAllBundleFiles()` 是 YooAsset 包级清理，只作用于当前包自己的沙盒根（即新版本线 `appline-{新版本}/{包名}/`），旧版本线 `appline-{旧版本}/` 整棵目录不属于任何已初始化的包，跨版本升级会逐次累积残留。新增 `IResourceModule.ClearOtherAppVersionLineCaches()`：同步扫描缓存根下所有 `appline-*` 目录，删除与当前版本线（`appline-{当前版本}`，经 `SanitizePathSegment` 同规则清洗后比对）不匹配的整棵目录；多开实例（`instance-{id}`）位于 appline 目录内部，随旧版本线一并清除；单个目录删除失败只记日志，不影响其余目录与启动流程。核心逻辑拆为 `ResourceModule.ClearAppVersionLineDirectories(cacheRoot, currentLine)` 静态方法（可注入任意临时目录验证）。守卫改为调用该函数 + 既有 `ClearPackageVersionRecords()`，不再调用包级 `ClearAllBundleFiles`。详见 [app-version-line.md](app-version-line.md)。
+
 ## 2026-11-29
 
 - 资源清单绑定 App 版本线（五层兜底）：清单不再跨 exe 基础包串用。①「安装包版本」从只读的安装包配置页移到打包窗口「高级 / 版本号」并改为可编辑，编辑/开窗/构建三处经 `ApplyAppVersion` 同步到 `UpdateSetting.Version` + `PlayerSettings.bundleVersion`，新增 `UpdateSetting.SetVersion`；②`UpdateSetting.GetRemotePackageSubPath` 拼入版本线，远端地址变为 `.../{项目}/{平台}/{版本}/{包名}/`；③`PackageMetadata` 新增 `appVersionLine`/`buildTime`，`ReleaseTools` 构建时写入 PackageNote，`ProcedureInitResources` 校验不一致即弹窗退出（旧清单无该字段时放行）；④`ResourceModule.BuildIsolatedRoot` 让沙盒根目录变为 `appline-{版本}/{包名}`（与 `instance-{实例}` 叠加）；⑤新增 `AppVersionLineGuard`，启动时 `PlayerPrefs["TEngine.AppVersionLine"]` 与当前版本线不一致即自清理一次沙盒缓存与各包本地版本记录（首次运行只登记不清理），清理后不再走「远端失败回退本地版本」分支；版本记录清理委托给新增的 `IResourceModule.ClearPackageVersionRecords()`，守卫不直接操作 `VersionKey`。详见 [app-version-line.md](app-version-line.md)。

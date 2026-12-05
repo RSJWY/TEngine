@@ -80,8 +80,10 @@ namespace Procedure
         }
 
         /// <summary>
-        /// 清掉上一版本线留下的本地痕迹：委托资源模块清理沙盒缓存与本地版本记录。
-        /// <para>版本记录归 <see cref="IResourceModule"/> 所有，本守卫不直接操作 PlayerPrefs 键。</para>
+        /// 清掉上一版本线留下的本地痕迹：委托资源模块删除其他版本线的沙盒缓存目录，并清理本地版本记录。
+        /// <para>版本记录归 <see cref="IResourceModule"/> 所有，本守卫不直接操作 PlayerPrefs 键；
+        /// 旧版本线的 <c>appline-*</c> 目录不属于任何已初始化的资源包，YooAsset 包级清理够不到，
+        /// 必须走资源模块的目录级清理 <see cref="IResourceModule.ClearOtherAppVersionLineCaches"/>。</para>
         /// </summary>
         private static void ClearPreviousLineRecords(string currentLine)
         {
@@ -90,7 +92,7 @@ namespace Procedure
                 var resourceModule = ModuleSystem.GetModule<IResourceModule>();
                 if (resourceModule != null)
                 {
-                    resourceModule.ClearAllBundleFiles();
+                    resourceModule.ClearOtherAppVersionLineCaches();
                     resourceModule.ClearPackageVersionRecords();
                 }
             }
@@ -100,7 +102,7 @@ namespace Procedure
             }
 
             Utility.PlayerPrefs.SetString(PlayerPrefsKey, currentLine);
-            Log.Info($"App 版本线已切换到 {currentLine}，上一版本线的缓存与版本记录已清理。");
+            Log.Info($"App 版本线已切换到 {currentLine}，上一版本线的缓存目录与版本记录已清理。");
         }
     }
 }

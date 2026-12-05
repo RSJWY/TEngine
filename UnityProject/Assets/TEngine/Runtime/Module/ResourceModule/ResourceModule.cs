@@ -527,6 +527,62 @@ namespace TEngine
             }
         }
 
+        /// <summary>
+        /// 清理其他 App 版本线残留的沙盒缓存目录（appline-{旧版本}）。
+        /// </summary>
+        /// <remarks>YooAsset 的包级缓存清理只作用于当前包自己的沙盒根，旧版本线目录不属于任何已初始化的包，
+        /// 只有按目录名整棵删除才能真正释放。多开实例（instance-{id}）位于 appline 目录内部，随旧版本线一并清除。</remarks>
+        public int ClearOtherAppVersionLineCaches()
+        {
+            var appVersionLine = Settings.UpdateSetting != null ? Settings.UpdateSetting.GetAppVersionLine() : string.Empty;
+            return ClearAppVersionLineDirectories(CacheRootHelper.GetDefaultCacheRoot(), appVersionLine);
+        }
+
+        /// <summary>
+        /// 版本线目录清理核心：删除 cacheRoot 下所有不匹配当前版本线的 appline-* 目录。
+        /// <para>拆出静态方法是为了用任意临时目录验证行为，不触碰真实缓存。</para>
+        /// </summary>
+        /// <param name="cacheRoot">缓存根目录。</param>
+        /// <param name="currentAppVersionLine">当前 App 版本线（未清洗的原始版本号）。</param>
+        /// <returns>成功删除的目录数。</returns>
+        internal static int ClearAppVersionLineDirectories(string cacheRoot, string currentAppVersionLine)
+        {
+            if (string.IsNullOrEmpty(cacheRoot) || string.IsNullOrEmpty(currentAppVersionLine))
+            {
+                return 0;
+            }
+
+            var rootDir = new DirectoryInfo(cacheRoot);
+            if (!rootDir.Exists)
+            {
+                return 0;
+            }
+
+            var currentDirName = $"appline-{SanitizePathSegment(currentAppVersionLine)}";
+            var removedCount = 0;
+            foreach (var lineDir in rootDir.EnumerateDirectories("appline-*"))
+            {
+                if (string.Equals(lineDir.Name, currentDirName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    lineDir.Delete(recursive: true);
+                    removedCount++;
+                    Log.Info($"已清理旧 App 版本线缓存目录：{lineDir.FullName}");
+                }
+                catch (Exception e)
+                {
+                    // 文件被占用等场景逐目录兜底：失败只记日志，不影响其余目录与启动流程。
+                    Log.Warning($"清理旧 App 版本线缓存目录失败：{lineDir.FullName}，原因：{e.Message}");
+                }
+            }
+
+            return removedCount;
+        }
+
         #region 资源回收
 
         public void OnLowMemory()

@@ -302,6 +302,16 @@ namespace TEngine
         void ClearPackageVersionRecords();
 
         /// <summary>
+        /// 清理其他 App 版本线残留的沙盒缓存目录。
+        /// <para>扫描缓存根下所有 <c>appline-*</c> 目录，删除与当前 App 版本线（<c>appline-{当前版本}</c>）不匹配的整棵目录。
+        /// 与 YooAsset 包级 <see cref="ClearAllBundleFiles"/> 不同：后者只作用于当前包自己的沙盒根，
+        /// 旧版本线目录不属于任何已初始化的包，只有本方法能将其删除。</para>
+        /// <para>同步执行；单个目录删除失败只记日志，不影响其余目录与调用方。</para>
+        /// </summary>
+        /// <returns>成功删除的目录数。</returns>
+        int ClearOtherAppVersionLineCaches();
+
+        /// <summary>
         /// 资源下载器，用于下载当前资源版本所有的资源包文件。
         /// </summary>
         ResourceDownloaderOperation Downloader { get; set; }

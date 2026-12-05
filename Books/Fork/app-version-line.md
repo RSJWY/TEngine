@@ -84,11 +84,23 @@ App 版本线取 `UpdateSetting.GetVersion()`，即 ProjectSettings 里的版本
 |---|---|
 | `PlayerPrefs["TEngine.AppVersionLine"]` 为空（首次运行 / 从旧版升级） | 只登记，不清理 |
 | 与当前版本线一致 | 无动作 |
-| 不一致 | 委托资源模块清沙盒缓存 + 清本地版本记录，再登记新版本线 |
+| 不一致 | 委托资源模块删除其他版本线的 `appline-*` 缓存目录 + 清本地版本记录，再登记新版本线 |
 
 清理后本地版本记录为空，因此不会再走「请求远端失败 → 回退本地版本」这条分支。
 
 **为什么还要第 5 层**：手工解压 exe 覆盖、或用户把新 exe 丢进旧安装目录时，第 4 层的目录隔离只能保证"读不到旧的"，但如果旧版本记录还在，回退逻辑仍可能拿旧版本号去请求。第 5 层把这类残留一次清干净，且每个版本线只发生一次。
+
+### 目录级清理（ClearOtherAppVersionLineCaches）
+
+YooAsset 的包级缓存清理（`ClearCacheMethods.ClearAllBundleFiles` 等）只作用于**当前包自己的沙盒根**（`appline-{新版本}/{包名}/`），旧版本线的 `appline-{旧版本}/` 整棵目录不属于任何已初始化的包，包级清理永远够不到——跨版本升级会逐次累积残留。
+
+因此版本线切换时的清理走 `IResourceModule.ClearOtherAppVersionLineCaches()`：
+
+- 同步扫描 `CacheRootHelper.GetDefaultCacheRoot()` 下所有 `appline-*` 目录；
+- 与当前版本线目录名（`appline-{SanitizePathSegment(版本)}`）做全等比较，不匹配的整棵删除（递归）；
+- 多开实例（`instance-{id}`）位于 appline 目录内部，随旧版本线一并清除；
+- 单个目录删除失败（如文件被占用）只记日志，不影响其余目录与启动流程；
+- 实现为 `ResourceModule.ClearAppVersionLineDirectories(cacheRoot, currentLine)` 静态方法，缓存根与版本线都由参数注入，可在任意临时目录验证行为。
 
 ### 职责边界
 
@@ -105,7 +117,7 @@ App 版本线取 `UpdateSetting.GetVersion()`，即 ProjectSettings 里的版本
 - `Assets/TEngine/Editor/ReleaseTools/BuildPipelineWindow.cs`：`_appVersion`、`ApplyAppVersion`、`SyncAppVersionOnLoad`、`ExecuteBuild`
 - `Assets/TEngine/Editor/ReleaseTools/ReleaseTools.cs`：构建时写入 `PackageNote`
 - `Assets/TEngine/Runtime/Module/ResourceModule/IResourceModule.cs`：新增 `ClearPackageVersionRecords()`
-- `Assets/TEngine/Runtime/Module/ResourceModule/ResourceModule.cs`：`BuildIsolatedRoot`、`ClearPackageVersionRecords`
+- `Assets/TEngine/Runtime/Module/ResourceModule/ResourceModule.cs`：`BuildIsolatedRoot`、`ClearPackageVersionRecords`、`ClearOtherAppVersionLineCaches` / `ClearAppVersionLineDirectories`
 - `Assets/GameScripts/Procedure/AppVersionLineGuard.cs`：守卫
 - `Assets/GameScripts/Procedure/ProcedureInitResources.cs`：接入守卫 + `PackageNote` 版本线校验
 
