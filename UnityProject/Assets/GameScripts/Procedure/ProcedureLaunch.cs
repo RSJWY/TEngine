@@ -206,12 +206,13 @@ namespace Procedure
 
         private void InitSoundSettings()
         {
-            _audioModule.MusicEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.MusicMuted, false);
-            _audioModule.MusicVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.MusicVolume, 1f);
-            _audioModule.SoundEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.SoundMuted, false);
-            _audioModule.SoundVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.SoundVolume, 1f);
-            _audioModule.UISoundEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.UISoundMuted, false);
-            _audioModule.UISoundVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.UISoundVolume, 1f);
+            // 偏好缺失时使用 AudioSetting 中的配置默认值，避免用硬编码 1/false 覆盖有效配置
+            _audioModule.MusicEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.MusicMuted, !_audioModule.GetCategoryDefaultEnable(TEngine.AudioType.Music));
+            _audioModule.MusicVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.MusicVolume, _audioModule.GetCategoryDefaultVolume(TEngine.AudioType.Music));
+            _audioModule.SoundEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.SoundMuted, !_audioModule.GetCategoryDefaultEnable(TEngine.AudioType.Sound));
+            _audioModule.SoundVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.SoundVolume, _audioModule.GetCategoryDefaultVolume(TEngine.AudioType.Sound));
+            _audioModule.UISoundEnable = !Utility.PlayerPrefs.GetBool(Constant.Setting.UISoundMuted, !_audioModule.GetCategoryDefaultEnable(TEngine.AudioType.UISound));
+            _audioModule.UISoundVolume = Utility.PlayerPrefs.GetFloat(Constant.Setting.UISoundVolume, _audioModule.GetCategoryDefaultVolume(TEngine.AudioType.UISound));
             Log.Info("Init sound settings complete.");
         }
 

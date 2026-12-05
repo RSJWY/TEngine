@@ -1,5 +1,16 @@
 # 代码研究索引
 
+## 2026-12-05
+- [AudioModule 修复后实现边界复核](./2026-12-05-audiomodule-implementation-followup.md)
+  - 关键词：AudioModule、AudioClipCache、Pending、CancellationToken、PreloadAsync、租约交付、回调重入、UI去重、PlayAt、PlayFollow、TargetLost
+  - 结论：先闭合取消与资源边界，方案已补定点和跟随播放，尚未实施。
+- [AudioModule 当前设计复核](./2026-12-05-audiomodule-design-verification.md)
+  - 关键词：AudioModule、AudioCategory、AudioAgent、Loading、Stop、AudioClipPool、资源租约、播放句柄、静音、异步加载
+  - 结论：分层可保留，需先闭合请求状态、资源所有权与静音语义。
+- [AudioModule 设计评审](./2026-12-05-audiomodule-design-review.md)
+  - 关键词：AudioModule、AudioCategory、AudioAgent、AudioData、AudioClipPool、AudioGroupConfig、AudioMixer、三层增益、通道抢占、fadeout、_pendingLoad、unityAudioDisabled、spatialBlend、AssetHandle、内存池、Pause失效、设置不落盘
+  - 结论：分层骨架合理，但有 5 个 P0 级缺陷（AddAudio 后 Play 崩、Pause 失效、销毁不取消回调、共享句柄泄漏、淡出用逻辑时间）与 3 项缺失能力。
+
 ## 2026-10-22
 - [场景切换加载页与"等待场景准备完毕"机制研究](./2026-10-22-scene-switch-loading-ui-research.md)
   - 关键词：GameSceneModule、SwitchSceneUI、三段式进度状态机、suspendLoad挂起加载、UnSuspend激活、IsSceneLoadDone轮询等待、IGameSceneEvent、OnSceneLoadOver、OnSceneReady、PostActivateFrames、100%停留、加载页关闭时机、纯展示UI、超时兜底

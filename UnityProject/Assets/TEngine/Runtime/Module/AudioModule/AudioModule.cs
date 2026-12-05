@@ -1,10 +1,10 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Reflection;
+using System.Threading;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Audio;
-using YooAsset;
 
 namespace TEngine
 {
@@ -12,21 +12,35 @@ namespace TEngine
     {
         public const string MUSIC_VOLUME_NAME = "MusicVolume";
         public const string UI_SOUND_VOLUME_NAME = "UISoundVolume";
+        public const string SOUND_VOLUME_NAME = "SoundVolume";
         public const string VOICE_VOLUME_NAME = "VoiceVolume";
 
-        private AudioMixer _audioMixer;
-        private Transform _instanceRoot = null;
-        private AudioGroupConfig[] _audioGroupConfigs = null;
+        private const float MIN_VOLUME_DB = -80f;
+        private const float VOLUME_EPSILON = 0.0001f;
 
-        private float _volume = 1f;
-        private bool _enable = true;
+        private AudioMixer _audioMixer;
+        private Transform _instanceRoot;
+        private bool _ownsInstanceRoot;
+        private AudioGroupConfig[] _audioGroupConfigs;
+
         private readonly AudioCategory[] _audioCategories = new AudioCategory[(int)AudioType.Max];
         private readonly float[] _categoriesVolume = new float[(int)AudioType.Max];
-        private bool _bUnityAudioDisabled = false;
+        private readonly bool[] _categoryEnable = new bool[(int)AudioType.Max];
+        private readonly Dictionary<long, AudioPlaybackRequest> _liveRequests = new Dictionary<long, AudioPlaybackRequest>();
+
+        private float _userVolume = 1f;
+        private bool _userEnable = true;
+        private bool _unityAudioDisabled;
+        private int _lifecycle;
+
+        private IResourceModule _resourceModule;
+        private AudioClipCache _clipCache;
+
+        private string _lastUiSoundLocation;
+        private int _lastUiSoundFrame = -1;
+        private AudioPlaybackHandle _lastUiSoundHandle;
 
         #region Public Propreties
-
-        public Dictionary<string, AssetHandle> AudioClipPool { get; set; } = new Dictionary<string, AssetHandle>();
 
         /// <summary>
         /// 音频混响器。
@@ -39,54 +53,33 @@ namespace TEngine
         public Transform InstanceRoot => _instanceRoot;
 
         /// <summary>
-        /// 总音量控制。
+        /// 当前缓存项数量（只读诊断）。
+        /// </summary>
+        public int CachedClipCount => _clipCache?.Count ?? 0;
+
+        /// <summary>
+        /// 总音量控制（用户真值）。
         /// </summary>
         public float Volume
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return 0.0f;
-                }
-
-                return _volume;
-            }
+            get => _userVolume;
             set
             {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _volume = value;
-                AudioListener.volume = _volume;
+                _userVolume = Mathf.Clamp01(value);
+                ApplyMasterVolume();
             }
         }
 
         /// <summary>
-        /// 总开关。
+        /// 总开关（用户真值）。
         /// </summary>
         public bool Enable
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return false;
-                }
-
-                return _enable;
-            }
+            get => _userEnable;
             set
             {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _enable = value;
-                AudioListener.volume = _enable ? _volume : 0f;
+                _userEnable = value;
+                ApplyMasterVolume();
             }
         }
 
@@ -95,26 +88,8 @@ namespace TEngine
         /// </summary>
         public float MusicVolume
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return 0.0f;
-                }
-
-                return _categoriesVolume[(int)AudioType.Music];
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                float volume = Mathf.Clamp(value, 0.0001f, 1.0f);
-                _categoriesVolume[(int)AudioType.Music] = volume;
-                _audioMixer.SetFloat(MUSIC_VOLUME_NAME, Mathf.Log10(volume) * 20f);
-            }
+            get => GetCategoryVolume(AudioType.Music);
+            set => SetCategoryVolume(AudioType.Music, value);
         }
 
         /// <summary>
@@ -122,26 +97,8 @@ namespace TEngine
         /// </summary>
         public float SoundVolume
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return 0.0f;
-                }
-
-                return _categoriesVolume[(int)AudioType.Sound];
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                float volume = Mathf.Clamp(value, 0.0001f, 1.0f);
-                _categoriesVolume[(int)AudioType.Sound] = volume;
-                _audioMixer.SetFloat("SoundVolume", Mathf.Log10(volume) * 20f);
-            }
+            get => GetCategoryVolume(AudioType.Sound);
+            set => SetCategoryVolume(AudioType.Sound, value);
         }
 
         /// <summary>
@@ -149,26 +106,8 @@ namespace TEngine
         /// </summary>
         public float UISoundVolume
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return 0.0f;
-                }
-
-                return _categoriesVolume[(int)AudioType.UISound];
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                float volume = Mathf.Clamp(value, 0.0001f, 1.0f);
-                _categoriesVolume[(int)AudioType.UISound] = volume;
-                _audioMixer.SetFloat(UI_SOUND_VOLUME_NAME, Mathf.Log10(volume) * 20f);
-            }
+            get => GetCategoryVolume(AudioType.UISound);
+            set => SetCategoryVolume(AudioType.UISound, value);
         }
 
         /// <summary>
@@ -176,68 +115,17 @@ namespace TEngine
         /// </summary>
         public float VoiceVolume
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return 0.0f;
-                }
-
-                return _categoriesVolume[(int)AudioType.Voice];
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                float volume = Mathf.Clamp(value, 0.0001f, 1.0f);
-                _categoriesVolume[(int)AudioType.Voice] = volume;
-                _audioMixer.SetFloat(VOICE_VOLUME_NAME, Mathf.Log10(volume) * 20f);
-            }
+            get => GetCategoryVolume(AudioType.Voice);
+            set => SetCategoryVolume(AudioType.Voice, value);
         }
 
         /// <summary>
-        /// 音乐开关
+        /// 音乐开关。
         /// </summary>
         public bool MusicEnable
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return false;
-                }
-
-                if (_audioMixer.GetFloat(MUSIC_VOLUME_NAME, out var db))
-                {
-                    return db > -80f;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _audioCategories[(int)AudioType.Music].Enable = value;
-
-                // 音乐采用0音量方式，避免恢复播放时的复杂逻辑
-                if (value)
-                {
-                    _audioMixer.SetFloat(MUSIC_VOLUME_NAME, Mathf.Log10(_categoriesVolume[(int)AudioType.Music]) * 20f);
-                }
-                else
-                {
-                    _audioMixer.SetFloat(MUSIC_VOLUME_NAME, -80f);
-                }
-            }
+            get => CategoryEnabled(AudioType.Music);
+            set => SetCategoryEnabled(AudioType.Music, value);
         }
 
         /// <summary>
@@ -245,24 +133,8 @@ namespace TEngine
         /// </summary>
         public bool SoundEnable
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return false;
-                }
-
-                return _audioCategories[(int)AudioType.Sound].Enable;
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _audioCategories[(int)AudioType.Sound].Enable = value;
-            }
+            get => CategoryEnabled(AudioType.Sound);
+            set => SetCategoryEnabled(AudioType.Sound, value);
         }
 
         /// <summary>
@@ -270,24 +142,8 @@ namespace TEngine
         /// </summary>
         public bool UISoundEnable
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return false;
-                }
-
-                return _audioCategories[(int)AudioType.UISound].Enable;
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _audioCategories[(int)AudioType.UISound].Enable = value;
-            }
+            get => CategoryEnabled(AudioType.UISound);
+            set => SetCategoryEnabled(AudioType.UISound, value);
         }
 
         /// <summary>
@@ -295,29 +151,16 @@ namespace TEngine
         /// </summary>
         public bool VoiceEnable
         {
-            get
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return false;
-                }
-
-                return _audioCategories[(int)AudioType.Voice].Enable;
-            }
-            set
-            {
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-
-                _audioCategories[(int)AudioType.Voice].Enable = value;
-            }
+            get => CategoryEnabled(AudioType.Voice);
+            set => SetCategoryEnabled(AudioType.Voice, value);
         }
 
         #endregion
 
-        private IResourceModule _resourceModule;
+        /// <summary>
+        /// 音频资源配置缓存。
+        /// </summary>
+        internal AudioClipCache ClipCache => _clipCache;
 
         public override void OnInit()
         {
@@ -327,54 +170,516 @@ namespace TEngine
 
         public override void Shutdown()
         {
-            StopAll(fadeout: false);
-            CleanSoundPool();
+            _lifecycle++;
+            CancelAllRequests(AudioPlaybackResult.Shutdown);
+            DestroyCategories();
+            _clipCache?.ClearAll();
+            if (_ownsInstanceRoot && _instanceRoot != null)
+            {
+                UnityEngine.Object.Destroy(_instanceRoot.gameObject);
+            }
+
+            _instanceRoot = null;
+            _ownsInstanceRoot = false;
+            _audioGroupConfigs = null;
+            _liveRequests.Clear();
+            ClearUiSoundDedup();
         }
 
         /// <summary>
         /// 初始化音频模块。
         /// </summary>
         /// <param name="audioGroupConfigs">音频轨道组配置。</param>
-        /// <param name="instanceRoot">实例化根节点。</param>
+        /// <param name="instanceRoot">实例化根节点；外部传入的根节点不会被销毁。</param>
         /// <param name="audioMixer">音频混响器。</param>
         /// <exception cref="GameFrameworkException"></exception>
         public void Initialize(AudioGroupConfig[] audioGroupConfigs, Transform instanceRoot = null, AudioMixer audioMixer = null)
         {
-            if (_instanceRoot == null)
+            InitializeInternal(audioGroupConfigs, instanceRoot, audioMixer, true);
+        }
+
+        /// <summary>
+        /// 重启音频模块。
+        /// </summary>
+        public void Restart()
+        {
+            if (_audioGroupConfigs == null)
             {
-                _instanceRoot = instanceRoot;
+                Log.Warning("[Audio] 音频模块尚未初始化，Restart 被忽略。");
+                return;
             }
 
+            _lifecycle++;
+            CancelAllRequests(AudioPlaybackResult.Preempted);
+            StopAllChannels();
+            DestroyCategories();
+            _clipCache?.CleanRetention();
+            _clipCache?.ClearAll();
+            ClearUiSoundDedup();
+
+            // 用户音量与开关属于用户真值，重启后按当前值恢复输出，不回落配置默认值
+            InitializeInternal(_audioGroupConfigs, _instanceRoot, _audioMixer, false);
+        }
+
+        /// <summary>
+        /// 播放，如果超过最大发声数按分类策略让位。
+        /// </summary>
+        public AudioPlaybackHandle Play(AudioType type, string location, bool bLoop = false, float volume = 1.0f,
+            bool bAsync = true, bool bInPool = false, CancellationToken cancellationToken = default)
+        {
+            if (_unityAudioDisabled)
+            {
+                return null;
+            }
+
+            if (type < AudioType.Sound || type >= AudioType.Max)
+            {
+                Log.Error($"[Audio] 无效的音频分类：{type}。");
+                return null;
+            }
+
+            if (string.IsNullOrEmpty(location))
+            {
+                Log.Warning("[Audio] 播放地址为空，播放被忽略。");
+                return null;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                Log.Warning($"[Audio] 播放请求已被取消：{location}。");
+                return null;
+            }
+
+            AudioCategory category = _audioCategories[(int)type];
+            if (category == null)
+            {
+                Log.Error($"[Audio] 音频分类 {type} 未初始化，播放被忽略：{location}。");
+                return null;
+            }
+
+            // UI 音效同帧同资源合并，避免同一帧内连点重复占用通道
+            if (type == AudioType.UISound && TryReuseUiSound(location, out AudioPlaybackHandle reused))
+            {
+                return reused;
+            }
+
+            AudioPlaybackRequest request = new AudioPlaybackRequest(type, location, bLoop, Mathf.Clamp01(volume), bAsync, bInPool, cancellationToken, _lifecycle);
+            _liveRequests[request.Id] = request;
+
+            if (!category.TryPlay(request))
+            {
+                Log.Warning($"[Audio] 分类 {type} 没有可用通道，播放被拒绝：{location}。");
+                CompleteRequest(request, AudioPlaybackResult.Rejected);
+                return new AudioPlaybackHandle(this, request);
+            }
+
+            AudioPlaybackHandle handle = new AudioPlaybackHandle(this, request);
+            if (type == AudioType.UISound)
+            {
+                _lastUiSoundLocation = location;
+                _lastUiSoundFrame = Time.frameCount;
+                _lastUiSoundHandle = handle;
+            }
+
+            return handle;
+        }
+
+        /// <summary>
+        /// 停止某类声音播放。
+        /// </summary>
+        public void Stop(AudioType type, bool fadeout)
+        {
+            if (type < AudioType.Sound || type >= AudioType.Max)
+            {
+                return;
+            }
+
+            _audioCategories[(int)type]?.Stop(fadeout);
+        }
+
+        /// <summary>
+        /// 停止所有声音。
+        /// </summary>
+        public void StopAll(bool fadeout)
+        {
+            for (int i = 0; i < (int)AudioType.Max; i++)
+            {
+                _audioCategories[i]?.Stop(fadeout);
+            }
+        }
+
+        /// <summary>
+        /// 预加载音频并保留缓存。
+        /// </summary>
+        public UniTask<bool> PreloadAsync(string location, CancellationToken cancellationToken = default)
+        {
+            if (_unityAudioDisabled || _clipCache == null || string.IsNullOrEmpty(location))
+            {
+                return UniTask.FromResult(false);
+            }
+
+            UniTaskCompletionSource<bool> completion = new UniTaskCompletionSource<bool>();
+            AudioClipCache.AcquireRequest request = _clipCache.Acquire(location, true, false,
+                lease =>
+                {
+                    lease.Release();
+                    completion.TrySetResult(true);
+                },
+                reason =>
+                {
+                    Log.Warning($"[Audio] 预加载失败：{location}，原因：{reason}");
+                    completion.TrySetResult(false);
+                });
+
+            if (request == null)
+            {
+                return completion.Task;
+            }
+
+            return WaitForPreloadAsync(completion.Task, completion, request, cancellationToken);
+        }
+
+        /// <summary>
+        /// 批量预加载音频并保留缓存。
+        /// </summary>
+        public async UniTask<int> PreloadAsync(IReadOnlyList<string> locations, CancellationToken cancellationToken = default)
+        {
+            if (locations == null || locations.Count == 0)
+            {
+                return 0;
+            }
+
+            int successCount = 0;
+            for (int i = 0; i < locations.Count; i++)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    break;
+                }
+
+                if (await PreloadAsync(locations[i], cancellationToken))
+                {
+                    successCount++;
+                }
+            }
+
+            return successCount;
+        }
+
+        /// <summary>
+        /// 将部分AudioClip从对象池移出（只解除缓存保留，正在播放的租约继续有效）。
+        /// </summary>
+        public void RemoveClipFromPool(List<string> list)
+        {
+            if (list == null || _clipCache == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                _clipCache.SetRetained(list[i], false);
+            }
+        }
+
+        /// <summary>
+        /// 清空AudioClip的对象池（只解除缓存保留，正在播放的租约继续有效）。
+        /// </summary>
+        public void CleanSoundPool()
+        {
+            _clipCache?.CleanRetention();
+        }
+
+        /// <summary>
+        /// 获取分类的配置默认音量。
+        /// </summary>
+        public float GetCategoryDefaultVolume(AudioType type)
+        {
+            AudioGroupConfig config = FindConfig(type);
+            return config == null ? 1f : Mathf.Clamp01(config.Volume);
+        }
+
+        /// <summary>
+        /// 获取分类的配置默认开关。
+        /// </summary>
+        public bool GetCategoryDefaultEnable(AudioType type)
+        {
+            AudioGroupConfig config = FindConfig(type);
+            return config == null || !config.Mute;
+        }
+
+        /// <summary>
+        /// 音频模块轮询：淡出按真实时间推进。
+        /// </summary>
+        /// <param name="elapseSeconds">逻辑流逝时间，以秒为单位。</param>
+        /// <param name="realElapseSeconds">真实流逝时间，以秒为单位。</param>
+        public void Update(float elapseSeconds, float realElapseSeconds)
+        {
+            for (int i = 0; i < _audioCategories.Length; i++)
+            {
+                _audioCategories[i]?.Update(realElapseSeconds);
+            }
+        }
+
+        #region 请求身份
+
+        /// <summary>
+        /// 请求是否仍属于当前生命周期且未结束。
+        /// </summary>
+        internal bool IsRequestAlive(AudioPlaybackRequest request)
+        {
+            return request != null
+                && !request.IsTerminal
+                && request.Generation == _lifecycle
+                && _liveRequests.ContainsKey(request.Id);
+        }
+
+        /// <summary>
+        /// 查询请求状态。
+        /// </summary>
+        internal AudioPlaybackState GetRequestState(AudioPlaybackRequest request)
+        {
+            return request == null ? AudioPlaybackState.None : request.State;
+        }
+
+        /// <summary>
+        /// 按请求身份停止播放。
+        /// </summary>
+        internal bool StopRequest(AudioPlaybackRequest request, bool fadeout)
+        {
+            if (!IsRequestAlive(request))
+            {
+                return false;
+            }
+
+            AudioAgent channel = request.Channel;
+            return channel != null && channel.StopRequest(request, fadeout);
+        }
+
+        /// <summary>
+        /// 按请求身份暂停播放。
+        /// </summary>
+        internal bool PauseRequest(AudioPlaybackRequest request)
+        {
+            if (!IsRequestAlive(request))
+            {
+                return false;
+            }
+
+            AudioAgent channel = request.Channel;
+            return channel != null && channel.PauseRequest(request);
+        }
+
+        /// <summary>
+        /// 按请求身份恢复播放。
+        /// </summary>
+        internal bool UnPauseRequest(AudioPlaybackRequest request)
+        {
+            if (!IsRequestAlive(request))
+            {
+                return false;
+            }
+
+            AudioAgent channel = request.Channel;
+            return channel != null && channel.UnPauseRequest(request);
+        }
+
+        /// <summary>
+        /// 等待请求结束；等待本身不取消播放。
+        /// </summary>
+        internal UniTask<AudioPlaybackResult> WaitForCompletionAsync(AudioPlaybackRequest request)
+        {
+            if (request == null)
+            {
+                return UniTask.FromResult(AudioPlaybackResult.None);
+            }
+
+            if (request.IsTerminal)
+            {
+                return UniTask.FromResult(request.Result);
+            }
+
+            if (request.CompletionSource == null)
+            {
+                request.CompletionSource = new UniTaskCompletionSource<AudioPlaybackResult>();
+            }
+
+            return request.CompletionSource.Task;
+        }
+
+        /// <summary>
+        /// 结束请求：每个请求只会结束一次，并在状态与资源归属更新后通知等待者。
+        /// </summary>
+        internal void CompleteRequest(AudioPlaybackRequest request, AudioPlaybackResult result)
+        {
+            if (request == null || request.IsTerminal)
+            {
+                return;
+            }
+
+            request.Result = result;
+            request.State = AudioPlaybackState.Finished;
+            request.Channel = null;
+            _liveRequests.Remove(request.Id);
+            request.CompletionSource?.TrySetResult(result);
+        }
+
+        private void CancelAllRequests(AudioPlaybackResult result)
+        {
+            if (_liveRequests.Count == 0)
+            {
+                return;
+            }
+
+            long[] ids = new long[_liveRequests.Count];
+            _liveRequests.Keys.CopyTo(ids, 0);
+            for (int i = 0; i < ids.Length; i++)
+            {
+                if (_liveRequests.TryGetValue(ids[i], out AudioPlaybackRequest request) && !request.IsTerminal)
+                {
+                    CompleteRequest(request, result);
+                }
+            }
+        }
+
+        #endregion
+
+        #region 音量与开关
+
+        /// <summary>
+        /// 分类是否启用（内部真值，供 AudioCategory 代理）。
+        /// </summary>
+        internal bool CategoryEnabled(AudioType type)
+        {
+            return type >= AudioType.Sound && type < AudioType.Max && _categoryEnable[(int)type];
+        }
+
+        /// <summary>
+        /// 设置分类开关（内部真值，供 AudioCategory 代理）。
+        /// </summary>
+        internal void SetCategoryEnabled(AudioType type, bool enabled)
+        {
+            if (type < AudioType.Sound || type >= AudioType.Max)
+            {
+                return;
+            }
+
+            _categoryEnable[(int)type] = enabled;
+            ApplyCategoryVolume(type);
+        }
+
+        private float GetCategoryVolume(AudioType type)
+        {
+            return type >= AudioType.Sound && type < AudioType.Max ? _categoriesVolume[(int)type] : 0f;
+        }
+
+        private void SetCategoryVolume(AudioType type, float volume)
+        {
+            if (type < AudioType.Sound || type >= AudioType.Max)
+            {
+                return;
+            }
+
+            _categoriesVolume[(int)type] = Mathf.Clamp01(volume);
+            ApplyCategoryVolume(type);
+        }
+
+        private void ApplyMasterVolume()
+        {
+            if (_unityAudioDisabled)
+            {
+                return;
+            }
+
+            AudioListener.volume = _userEnable ? _userVolume : 0f;
+        }
+
+        private void ApplyCategoryVolume(AudioType type)
+        {
+            if (_unityAudioDisabled || _audioMixer == null)
+            {
+                return;
+            }
+
+            string parameterName = GetVolumeParameterName(type);
+            if (string.IsNullOrEmpty(parameterName))
+            {
+                return;
+            }
+
+            float volume = _categoryEnable[(int)type] ? _categoriesVolume[(int)type] : 0f;
+            float decibel = volume <= VOLUME_EPSILON ? MIN_VOLUME_DB : Mathf.Log10(volume) * 20f;
+            if (!_audioMixer.SetFloat(parameterName, decibel))
+            {
+                Log.Warning($"[Audio] AudioMixer 缺少参数：{parameterName}（分类 {type}），分类音量未能应用。");
+            }
+        }
+
+        private void ApplyAll()
+        {
+            ApplyMasterVolume();
+            for (int i = 0; i < (int)AudioType.Max; i++)
+            {
+                ApplyCategoryVolume((AudioType)i);
+            }
+        }
+
+        private static string GetVolumeParameterName(AudioType type)
+        {
+            switch (type)
+            {
+                case AudioType.Music:
+                    return MUSIC_VOLUME_NAME;
+                case AudioType.Sound:
+                    return SOUND_VOLUME_NAME;
+                case AudioType.UISound:
+                    return UI_SOUND_VOLUME_NAME;
+                case AudioType.Voice:
+                    return VOICE_VOLUME_NAME;
+                default:
+                    return null;
+            }
+        }
+
+        #endregion
+
+        #region 初始化与销毁
+
+        private void InitializeInternal(AudioGroupConfig[] audioGroupConfigs, Transform instanceRoot, AudioMixer audioMixer, bool applyConfigDefaults)
+        {
             if (audioGroupConfigs == null)
             {
                 throw new GameFrameworkException("AudioGroupConfig[] is invalid.");
             }
 
+            if (instanceRoot != null)
+            {
+                _instanceRoot = instanceRoot;
+                _ownsInstanceRoot = false;
+            }
+
             _audioGroupConfigs = audioGroupConfigs;
+
+            if (_resourceModule == null)
+            {
+                _resourceModule = ModuleSystem.GetModule<IResourceModule>();
+            }
+
+            if (_clipCache == null)
+            {
+                _clipCache = new AudioClipCache(_resourceModule);
+            }
 
             if (_instanceRoot == null)
             {
-                _instanceRoot = new GameObject("[AudioModule Instances]").transform;
-                _instanceRoot.localScale = Vector3.one;
-                UnityEngine.Object.DontDestroyOnLoad(_instanceRoot);
+                GameObject root = new GameObject("[AudioModule Instances]");
+                root.transform.localScale = Vector3.one;
+                UnityEngine.Object.DontDestroyOnLoad(root);
+                _instanceRoot = root.transform;
+                _ownsInstanceRoot = true;
             }
-            
-#if UNITY_EDITOR
-            try
-            {
-                TypeInfo typeInfo = typeof(AudioSettings).GetTypeInfo();
-                PropertyInfo propertyInfo = typeInfo.GetDeclaredProperty("unityAudioDisabled");
-                _bUnityAudioDisabled = (bool)propertyInfo.GetValue(null);
-                if (_bUnityAudioDisabled)
-                {
-                    return;
-                }
-            }
-            catch (Exception e)
-            {
-                Log.Error(e.ToString());
-            }
-#endif
+
+            ResolveUnityAudioDisabled();
 
             if (audioMixer != null)
             {
@@ -386,185 +691,162 @@ namespace TEngine
                 _audioMixer = Resources.Load<AudioMixer>("AudioMixer");
             }
 
-            for (int index = 0; index < (int)AudioType.Max; ++index)
+            if (_audioMixer == null)
             {
-                AudioType audioType = (AudioType)index;
-                AudioGroupConfig audioGroupConfig = _audioGroupConfigs.First(t => t.AudioType == audioType);
-                _audioCategories[index] = new AudioCategory(audioGroupConfig.AgentHelperCount, _audioMixer, audioGroupConfig);
-                _categoriesVolume[index] = audioGroupConfig.Volume;
-            }
-        }
-
-        /// <summary>
-        /// 重启音频模块。
-        /// </summary>
-        public void Restart()
-        {
-            if (_bUnityAudioDisabled)
-            {
-                return;
+                Log.Warning("[Audio] 未找到 Resources/AudioMixer，分类音量与开关不会写入混响器。");
             }
 
-            CleanSoundPool();
-
-            for (int i = 0; i < (int)AudioType.Max; ++i)
+            bool[] created = new bool[(int)AudioType.Max];
+            try
             {
-                var audioCategory = _audioCategories[i];
-                if (audioCategory != null)
+                for (int index = 0; index < (int)AudioType.Max; index++)
                 {
-                    for (int j = 0; j < audioCategory.AudioAgents.Count; ++j)
+                    AudioType audioType = (AudioType)index;
+                    AudioGroupConfig audioGroupConfig = FindConfig(audioType, audioGroupConfigs);
+                    if (audioGroupConfig == null)
                     {
-                        var audioAgent = audioCategory.AudioAgents[j];
-                        if (audioAgent != null)
-                        {
-                            audioAgent.Destroy();
-                            audioAgent = null;
-                        }
+                        throw new GameFrameworkException($"音频配置缺少分类 {audioType}。");
+                    }
+
+                    if (audioGroupConfig.AgentHelperCount <= 0)
+                    {
+                        throw new GameFrameworkException($"音频分类 {audioType} 的 AgentHelperCount 必须大于 0。");
+                    }
+
+                    audioGroupConfig.ValidateDistance(audioType);
+                    _audioCategories[index] = new AudioCategory(this, audioGroupConfig.AgentHelperCount, _audioMixer, audioGroupConfig);
+                    created[index] = true;
+
+                    if (applyConfigDefaults)
+                    {
+                        _categoriesVolume[index] = Mathf.Clamp01(audioGroupConfig.Volume);
+                        _categoryEnable[index] = !audioGroupConfig.Mute;
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                for (int i = 0; i < created.Length; i++)
+                {
+                    if (created[i] && _audioCategories[i] != null)
+                    {
+                        _audioCategories[i].Destroy();
+                        _audioCategories[i] = null;
                     }
                 }
 
-                audioCategory = null;
+                throw;
             }
 
-            Initialize(_audioGroupConfigs);
+            ApplyAll();
         }
 
-        /// <summary>
-        /// 播放，如果超过最大发声数采用fadeout的方式复用最久播放的AudioSource。
-        /// </summary>
-        /// <param name="type">声音类型</param>
-        /// <param name="path">声音文件路径</param>
-        /// <param name="bLoop">是否循环播放</param>>
-        /// <param name="volume">音量（0-1.0）</param>
-        /// <param name="bAsync">是否异步加载</param>
-        /// <param name="bInPool">是否支持资源池</param>
-        public AudioAgent Play(AudioType type, string path, bool bLoop = false, float volume = 1.0f, bool bAsync = false, bool bInPool = false)
+        private void ResolveUnityAudioDisabled()
         {
-            if (_bUnityAudioDisabled)
+#if UNITY_EDITOR
+            try
+            {
+                TypeInfo typeInfo = typeof(AudioSettings).GetTypeInfo();
+                PropertyInfo propertyInfo = typeInfo.GetDeclaredProperty("unityAudioDisabled");
+                if (propertyInfo != null)
+                {
+                    _unityAudioDisabled = (bool)propertyInfo.GetValue(null);
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Error(e.ToString());
+            }
+#endif
+        }
+
+        private static AudioGroupConfig FindConfig(AudioType audioType, AudioGroupConfig[] audioGroupConfigs = null)
+        {
+            if (audioGroupConfigs == null)
             {
                 return null;
             }
 
-            AudioAgent audioAgent = _audioCategories[(int)type].Play(path, bAsync, bInPool);
+            for (int i = 0; i < audioGroupConfigs.Length; i++)
             {
-                if (audioAgent != null)
+                if (audioGroupConfigs[i] != null && audioGroupConfigs[i].AudioType == audioType)
                 {
-                    audioAgent.IsLoop = bLoop;
-                    audioAgent.Volume = volume;
+                    return audioGroupConfigs[i];
                 }
+            }
 
-                return audioAgent;
+            return null;
+        }
+
+        private AudioGroupConfig FindConfig(AudioType audioType)
+        {
+            return FindConfig(audioType, _audioGroupConfigs);
+        }
+
+        private void StopAllChannels()
+        {
+            for (int i = 0; i < (int)AudioType.Max; i++)
+            {
+                _audioCategories[i]?.Stop(false);
             }
         }
 
-        /// <summary>
-        /// 停止某类声音播放。
-        /// </summary>
-        /// <param name="type">声音类型。</param>
-        /// <param name="fadeout">是否渐消。</param>
-        public void Stop(AudioType type, bool fadeout)
+        private void DestroyCategories()
         {
-            if (_bUnityAudioDisabled)
-            {
-                return;
-            }
-
-            _audioCategories[(int)type].Stop(fadeout);
-        }
-
-        /// <summary>
-        /// 停止所有声音。
-        /// </summary>
-        /// <param name="fadeout">是否渐消。</param>
-        public void StopAll(bool fadeout)
-        {
-            if (_bUnityAudioDisabled)
-            {
-                return;
-            }
-
-            for (int i = 0; i < (int)AudioType.Max; ++i)
+            for (int i = 0; i < (int)AudioType.Max; i++)
             {
                 if (_audioCategories[i] != null)
                 {
-                    _audioCategories[i].Stop(fadeout);
+                    _audioCategories[i].Destroy();
+                    _audioCategories[i] = null;
                 }
             }
         }
 
-        /// <summary>
-        /// 预先加载AudioClip，并放入对象池。
-        /// </summary>
-        /// <param name="list">AudioClip的AssetPath集合。</param>
-        public void PutInAudioPool(List<string> list)
+        #endregion
+
+        #region UI 音效去重
+
+        private bool TryReuseUiSound(string location, out AudioPlaybackHandle handle)
         {
-            if (_bUnityAudioDisabled)
+            handle = null;
+            if (_lastUiSoundHandle == null || _lastUiSoundFrame != Time.frameCount || _lastUiSoundLocation != location)
             {
-                return;
+                return false;
             }
 
-            foreach (string path in list)
+            if (!_lastUiSoundHandle.IsValid)
             {
-                if (AudioClipPool != null && !AudioClipPool.ContainsKey(path))
-                {
-                    AssetHandle assetData = _resourceModule.LoadAssetAsyncHandle<AudioClip>(path);
-                    assetData.Completed += handle => { AudioClipPool?.Add(path, handle); };
-                }
+                return false;
             }
+
+            handle = _lastUiSoundHandle;
+            return true;
         }
 
-        /// <summary>
-        /// 将部分AudioClip从对象池移出。
-        /// </summary>
-        /// <param name="list">AudioClip的AssetPath集合。</param>
-        public void RemoveClipFromPool(List<string> list)
+        private void ClearUiSoundDedup()
         {
-            if (_bUnityAudioDisabled)
-            {
-                return;
-            }
-
-            foreach (string path in list)
-            {
-                if (AudioClipPool.ContainsKey(path))
-                {
-                    AudioClipPool[path].Dispose();
-                    AudioClipPool.Remove(path);
-                }
-            }
+            _lastUiSoundLocation = null;
+            _lastUiSoundFrame = -1;
+            _lastUiSoundHandle = null;
         }
 
-        /// <summary>
-        /// 清空AudioClip的对象池。
-        /// </summary>
-        public void CleanSoundPool()
+        #endregion
+
+        private static async UniTask<bool> WaitForPreloadAsync(UniTask<bool> task, UniTaskCompletionSource<bool> completion, AudioClipCache.AcquireRequest request, CancellationToken cancellationToken)
         {
-            if (_bUnityAudioDisabled)
+            if (!cancellationToken.CanBeCanceled)
             {
-                return;
+                return await task;
             }
 
-            foreach (var dic in AudioClipPool)
+            using (CancellationTokenRegistration registration = cancellationToken.Register(() =>
             {
-                dic.Value.Dispose();
-            }
-
-            AudioClipPool.Clear();
-        }
-
-        /// <summary>
-        /// 音频模块轮询。
-        /// </summary>
-        /// <param name="elapseSeconds">逻辑流逝时间，以秒为单位。</param>
-        /// <param name="realElapseSeconds">真实流逝时间，以秒为单位。</param>
-        public void Update(float elapseSeconds, float realElapseSeconds)
-        {
-            foreach (var audioCategory in _audioCategories)
+                request.Cancel();
+                completion.TrySetResult(false);
+            }))
             {
-                if (audioCategory != null)
-                {
-                    audioCategory.Update(elapseSeconds);
-                }
+                return await task;
             }
         }
     }

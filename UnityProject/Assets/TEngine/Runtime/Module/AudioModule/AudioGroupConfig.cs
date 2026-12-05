@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using UnityEngine;
 using UnityEngine.Serialization;
 
@@ -21,6 +21,9 @@ namespace TEngine
 
         [SerializeField]
         private int agentHelperCount = 1;
+
+        [SerializeField, Range(0f, 1f)]
+        private float spatialBlend = 0f;
 
         /// <summary>
         /// 音效分类，可分别关闭/开启对应分类音效。
@@ -66,5 +69,29 @@ namespace TEngine
         /// <remarks>命名与AudioMixer中个数保持一致。</remarks>
         /// </summary>
         public int AgentHelperCount => agentHelperCount;
+
+        /// <summary>
+        /// 3D 空间混合（0 = 2D，1 = 3D）；默认 0 保持现有 2D 表现。
+        /// </summary>
+        public float SpatialBlend => spatialBlend;
+
+        /// <summary>
+        /// 校验距离参数是否可用；越界时给出可定位日志并回落到安全值。
+        /// </summary>
+        /// <param name="audioType">分类，仅用于日志定位。</param>
+        internal void ValidateDistance(AudioType audioType)
+        {
+            if (minDistance < 0f)
+            {
+                Log.Warning($"[Audio] 分类 {audioType} 的 minDistance 为负值（{minDistance}），已按 0 处理。");
+                minDistance = 0f;
+            }
+
+            if (maxDistance <= minDistance)
+            {
+                Log.Warning($"[Audio] 分类 {audioType} 的 maxDistance（{maxDistance}）必须大于 minDistance（{minDistance}），已回落到 minDistance + 1。");
+                maxDistance = minDistance + 1f;
+            }
+        }
     }
 }

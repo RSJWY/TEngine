@@ -1,4 +1,4 @@
-﻿using TEngine;
+using TEngine;
 using UnityEngine;
 using AudioType = TEngine.AudioType;
 
@@ -24,7 +24,8 @@ namespace GameLogic
 
             if (!string.IsNullOrEmpty(m_clickSoundLocation))
             {
-                GameModule.Audio.Play(AudioType.UISound, m_clickSoundLocation, bInPool: true);
+                // 明确异步播放并保留缓存：冷缓存首播不阻塞点击，重复点击复用缓存
+                GameModule.Audio.Play(AudioType.UISound, m_clickSoundLocation, bAsync: true, bInPool: true);
             }
         }
 

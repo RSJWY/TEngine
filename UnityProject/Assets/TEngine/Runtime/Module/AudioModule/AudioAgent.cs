@@ -1,230 +1,116 @@
-﻿using UnityEngine;
+using UnityEngine;
 using UnityEngine.Audio;
-using YooAsset;
 
 namespace TEngine
 {
     /// <summary>
-    /// 音频代理辅助器。
+    /// 音频代理辅助器：只管理一条声源通道。
     /// </summary>
+    /// <remarks>
+    /// 通道占用状态由 <see cref="AudioAgentRuntimeState"/> 表达；一次播放的参数与终态由 <see cref="AudioPlaybackRequest"/> 持有，
+    /// 后续请求不会改写正在加载或播放的请求参数。
+    /// </remarks>
     [System.Serializable]
-    public class AudioAgent
+    internal sealed class AudioAgent
     {
+        /// <summary>
+        /// 抢占让位时的淡出时长（真实时间）。
+        /// </summary>
+        internal const float FadeOutDuration = 0.2f;
+
 #if UNITY_6000_1_OR_NEWER
         private EntityId _instanceId;
 #else
         private int _instanceId;
 #endif
+
+        private AudioModule _module;
+        private AudioCategory _category;
         private AudioSource _source;
-        private AudioData _audioData;
-        private IAudioModule _audioModule;
-        private IResourceModule _resourceModule;
         private Transform _transform;
-        private float _volume = 1.0f;
-        private float _duration;
-        private float _fadeoutTimer;
-        private const float FADEOUT_DURATION = 0.2f;
-        private bool _inPool;
+        private AudioData _audioData;
+        private AudioClipCache.AcquireRequest _loadRequest;
+        private AudioPlaybackRequest _request;
+        private AudioPlaybackRequest _pending;
+        private AudioAgentRuntimeState _state = AudioAgentRuntimeState.None;
+        private AudioAgentRuntimeState _stateBeforePause = AudioAgentRuntimeState.Playing;
+        private AudioPlaybackResult _fadeResult = AudioPlaybackResult.Stopped;
+        private float _volume = 1f;
+        private float _fadeDuration;
+        private float _fadeTimer;
+        private float _fadeStartVolume;
+        private float _startTime;
+        private int _index;
 
         /// <summary>
-        /// 音频代理辅助器运行时状态。
+        /// 通道运行时状态。
         /// </summary>
-        AudioAgentRuntimeState _audioAgentRuntimeState = AudioAgentRuntimeState.None;
+        internal AudioAgentRuntimeState RuntimeState => _state;
 
         /// <summary>
-        /// 音频代理加载请求。
+        /// 通道是否空闲。
         /// </summary>
-        class LoadRequest
-        {
-            /// <summary>
-            /// 音频代理辅助器加载路径。
-            /// </summary>
-            public string Path;
-            
-            /// <summary>
-            /// 是否异步。
-            /// </summary>
-            public bool BAsync;
-            
-            /// <summary>
-            /// 是否池化。
-            /// </summary>
-            public bool BInPool;
-        }
+        internal bool IsIdle => _state == AudioAgentRuntimeState.None || _state == AudioAgentRuntimeState.End;
 
         /// <summary>
-        /// 音频代理加载请求。
+        /// 是否可作为抢占候选；暂停中的通道不参与隐式抢占。
         /// </summary>
-        LoadRequest _pendingLoad = null;
+        internal bool IsPreemptible => _state == AudioAgentRuntimeState.Loading
+            || _state == AudioAgentRuntimeState.Playing
+            || _state == AudioAgentRuntimeState.FadingOut;
 
         /// <summary>
-        /// AudioSource实例化Id
+        /// 本次请求开始时间（真实时间），用于选取最早开始的通道让位。
         /// </summary>
-#if UNITY_6000_1_OR_NEWER
-        private EntityId InstanceID => _instanceId;
-#else
-        private int InstanceID => _instanceId;
-#endif
+        internal float StartTime => _startTime;
 
         /// <summary>
-        /// 资源操作句柄。
+        /// 当前通道的声源。
         /// </summary>
-        public AudioData AudioData => _audioData;
+        internal AudioSource Source => _source;
 
         /// <summary>
-        /// 音频代理辅助器音频大小。
+        /// 当前请求的资源地址。
         /// </summary>
-        public float Volume
-        {
-            set
-            {
-                if (_source != null)
-                {
-                    _volume = value;
-                    _source.volume = _volume;
-                }
-            }
-            get => _volume;
-        }
-
-        /// <summary>
-        /// 音频代理辅助器当前是否空闲。
-        /// </summary>
-        public bool IsFree
-        {
-            get
-            {
-                if (_source != null)
-                {
-                    return _audioAgentRuntimeState == AudioAgentRuntimeState.End;
-                }
-                else
-                {
-                    return true;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 音频代理辅助器播放秒数。
-        /// </summary>
-        public float Duration => _duration;
-
-        /// <summary>
-        /// 音频代理辅助器当前音频长度。
-        /// </summary>
-        public float Length
-        {
-            get
-            {
-                if (_source != null && _source.clip != null)
-                {
-                    return _source.clip.length;
-                }
-
-                return 0;
-            }
-        }
-
-        /// <summary>
-        /// 音频代理辅助器实例位置。
-        /// </summary>
-        public Vector3 Position
-        {
-            get => _transform.position;
-            set => _transform.position = value;
-        }
-
-        /// <summary>
-        /// 音频代理辅助器是否循环。
-        /// </summary>
-        public bool IsLoop
-        {
-            get
-            {
-                if (_source != null)
-                {
-                    return _source.loop;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-            set
-            {
-                if (_source != null)
-                {
-                    _source.loop = value;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 音频代理辅助器是否正在播放。
-        /// </summary>
-        internal bool IsPlaying
-        {
-            get
-            {
-                if (_source != null && _source.isPlaying)
-                {
-                    return true;
-                }
-                else
-                {
-                    return false;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 音频代理辅助器获取当前声源。
-        /// </summary>
-        /// <returns></returns>
-        public AudioSource AudioResource()
-        {
-            return _source;
-        }
-
-        /// <summary>
-        /// 创建音频代理辅助器。
-        /// </summary>
-        /// <param name="path">生效路径。</param>
-        /// <param name="bAsync">是否异步。</param>
-        /// <param name="audioCategory">音频轨道（类别）。</param>
-        /// <param name="bInPool">是否池化。</param>
-        /// <returns>音频代理辅助器。</returns>
-        public static AudioAgent Create(string path, bool bAsync, AudioCategory audioCategory, bool bInPool = false)
-        {
-            AudioAgent audioAgent = new AudioAgent();
-            audioAgent.Init(audioCategory);
-            audioAgent.Load(path, bAsync, bInPool);
-            return audioAgent;
-        }
+        internal string CurrentLocation => _request?.Location ?? _pending?.Location;
 
         /// <summary>
         /// 初始化音频代理辅助器。
         /// </summary>
-        /// <param name="audioCategory">音频轨道（类别）。</param>
-        /// <param name="index">音频代理辅助器编号。</param>
-        public void Init(AudioCategory audioCategory, int index = 0)
+        internal void Init(AudioModule module, AudioCategory category, int index)
         {
-            _audioModule = ModuleSystem.GetModule<IAudioModule>();
-            _resourceModule = ModuleSystem.GetModule<IResourceModule>();
-            GameObject host = new GameObject(Utility.Text.Format("Audio Agent Helper - {0} - {1}", audioCategory.AudioMixerGroup.name, index));
-            host.transform.SetParent(audioCategory.InstanceRoot);
+            _module = module;
+            _category = category;
+            _index = index;
+
+            string groupName = category.AudioMixerGroup != null ? category.AudioMixerGroup.name : category.AudioType.ToString();
+            GameObject host = new GameObject(Utility.Text.Format("Audio Agent Helper - {0} - {1}", groupName, index));
+            host.transform.SetParent(category.InstanceRoot);
             host.transform.localPosition = Vector3.zero;
             _transform = host.transform;
-            _source = host.AddComponent<AudioSource>();
-            _source.playOnAwake = false;
-            AudioMixerGroup[] audioMixerGroups =
-                audioCategory.AudioMixer.FindMatchingGroups(Utility.Text.Format("Master/{0}/{1}", audioCategory.AudioMixerGroup.name,
-                    $"{audioCategory.AudioMixerGroup.name} - {index}"));
-            _source.outputAudioMixerGroup = audioMixerGroups.Length > 0 ? audioMixerGroups[0] : audioCategory.AudioMixerGroup;
-            _source.rolloffMode = audioCategory.AudioGroupConfig.audioRolloffMode;
-            _source.minDistance = audioCategory.AudioGroupConfig.minDistance;
-            _source.maxDistance = audioCategory.AudioGroupConfig.maxDistance;
+            RefreshSourceSettings();
+        }
+
+        private void RefreshSourceSettings()
+        {
+            if (_transform == null)
+            {
+                return;
+            }
+
+            if (_source == null)
+            {
+                _source = _transform.gameObject.AddComponent<AudioSource>();
+                _source.playOnAwake = false;
+            }
+
+            AudioGroupConfig config = _category.AudioGroupConfig;
+            _source.rolloffMode = config.audioRolloffMode;
+            _source.minDistance = config.minDistance;
+            _source.maxDistance = config.maxDistance;
+            _source.spatialBlend = config.SpatialBlend;
+            AudioMixerGroup group = _category.FindAgentMixerGroup(_index);
+            _source.outputAudioMixerGroup = group ?? _category.AudioMixerGroup;
 #if UNITY_6000_1_OR_NEWER
             _instanceId = _source.GetEntityId();
 #else
@@ -233,199 +119,400 @@ namespace TEngine
         }
 
         /// <summary>
-        /// 加载音频代理辅助器。
+        /// 立即开始一个请求（仅在通道空闲或已清空时调用）。
         /// </summary>
-        /// <param name="path">资源路径。</param>
-        /// <param name="bAsync">是否异步。</param>
-        /// <param name="bInPool">是否池化。</param>
-        public void Load(string path, bool bAsync, bool bInPool = false)
+        internal void StartRequest(AudioPlaybackRequest request)
         {
-            _inPool = bInPool;
-            if (_audioAgentRuntimeState == AudioAgentRuntimeState.None || _audioAgentRuntimeState == AudioAgentRuntimeState.End)
+            if (request == null)
             {
-                _duration = 0;
-                if (!string.IsNullOrEmpty(path))
-                {
-                    if (bInPool && _audioModule.AudioClipPool.TryGetValue(path, out var operationHandle))
-                    {
-                        OnAssetLoadComplete(operationHandle);
-                        return;
-                    }
+                return;
+            }
 
-                    if (bAsync)
+            ResetChannel();
+            _request = request;
+            request.Channel = this;
+            request.State = AudioPlaybackState.Loading;
+            _state = AudioAgentRuntimeState.Loading;
+            _startTime = Time.realtimeSinceStartup;
+
+            if (request.CancellationToken.IsCancellationRequested)
+            {
+                CompleteCurrent(AudioPlaybackResult.Canceled);
+                StartPending();
+                return;
+            }
+
+            AudioClipCache.AcquireRequest loadRequest = _module.ClipCache.Acquire(
+                request.Location,
+                request.InPool,
+                !request.Async,
+                lease => OnLoaded(request, lease),
+                reason => OnLoadFailed(request, reason));
+
+            // 缓存命中或同步加载时回调会立即执行并已改变请求状态，此时不应保存过期的加载请求
+            if (request.State == AudioPlaybackState.Loading)
+            {
+                _loadRequest = loadRequest;
+            }
+        }
+
+        /// <summary>
+        /// 把一个新请求交给本通道：先让当前请求让位，再在收尾后启动；最多保留一个待播请求。
+        /// </summary>
+        /// <param name="request">新请求。</param>
+        /// <param name="fadeDuration">当前声音的淡出时长，0 表示立即让位。</param>
+        internal void Enqueue(AudioPlaybackRequest request, float fadeDuration)
+        {
+            if (request == null)
+            {
+                return;
+            }
+
+            if (_pending != null)
+            {
+                _module.CompleteRequest(_pending, AudioPlaybackResult.Preempted);
+                _pending = null;
+            }
+
+            _pending = request;
+            request.State = AudioPlaybackState.Pending;
+
+            switch (_state)
+            {
+                case AudioAgentRuntimeState.Playing:
+                    if (fadeDuration <= 0f)
                     {
-                        _audioAgentRuntimeState = AudioAgentRuntimeState.Loading;
-                        AssetHandle handle = _resourceModule.LoadAssetAsyncHandle<AudioClip>(path);
-                        handle.Completed += OnAssetLoadComplete;
+                        CompleteCurrent(AudioPlaybackResult.Preempted);
+                        StartPending();
                     }
                     else
                     {
-                        AssetHandle handle = _resourceModule.LoadAssetSyncHandle<AudioClip>(path);
-                        OnAssetLoadComplete(handle);
+                        BeginFadeOut(AudioPlaybackResult.Preempted, fadeDuration);
                     }
-                }
-            }
-            else
-            {
-                _pendingLoad = new LoadRequest { Path = path, BAsync = bAsync, BInPool = bInPool };
 
-                if (_audioAgentRuntimeState == AudioAgentRuntimeState.Playing)
-                {
-                    Stop(true);
-                }
-            }
-        }
-
-        /// <summary>
-        /// 停止播放音频代理辅助器。
-        /// </summary>
-        /// <param name="fadeout">是否渐出。</param>
-        public void Stop(bool fadeout = false)
-        {
-            if (_source != null)
-            {
-                if (fadeout)
-                {
-                    _fadeoutTimer = FADEOUT_DURATION;
-                    _audioAgentRuntimeState = AudioAgentRuntimeState.FadingOut;
-                }
-                else
-                {
-                    _source.Stop();
-                    _audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                }
-            }
-        }
-
-        /// <summary>
-        /// 暂停音频代理辅助器。
-        /// </summary>
-        public void Pause()
-        {
-            if (_source != null)
-            {
-                _source.Pause();
-            }
-        }
-
-        /// <summary>
-        /// 取消暂停音频代理辅助器。
-        /// </summary>
-        public void UnPause()
-        {
-            if (_source != null)
-            {
-                _source.UnPause();
-            }
-        }
-
-        /// <summary>
-        /// 资源加载完成。
-        /// </summary>
-        /// <param name="handle">资源操作句柄。</param>
-        void OnAssetLoadComplete(AssetHandle handle)
-        {
-            if (handle != null)
-            {
-                if (_inPool)
-                {
-                    _audioModule.AudioClipPool.TryAdd(handle.GetAssetInfo().Address, handle);
-                }
-            }
-
-            if (_pendingLoad != null)
-            {
-                if (!_inPool && handle != null)
-                {
-                    handle.Dispose();
-                }
-
-                _audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                string path = _pendingLoad.Path;
-                bool bAsync = _pendingLoad.BAsync;
-                bool bInPool = _pendingLoad.BInPool;
-                _pendingLoad = null;
-                Load(path, bAsync, bInPool);
-            }
-            else if (handle != null)
-            {
-                if (_audioData != null)
-                {
-                    AudioData.DeAlloc(_audioData);
-                    _audioData = null;
-                }
-
-                _audioData = AudioData.Alloc(handle, _inPool);
-
-                _source.clip = handle.AssetObject as AudioClip;
-                if (_source.clip != null)
-                {
-                    _source.Play();
-                    _audioAgentRuntimeState = AudioAgentRuntimeState.Playing;
-                }
-                else
-                {
-                    _audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                }
-            }
-            else
-            {
-                _audioAgentRuntimeState = AudioAgentRuntimeState.End;
-            }
-        }
-
-        /// <summary>
-        /// 轮询音频代理辅助器。
-        /// </summary>
-        /// <param name="elapseSeconds">逻辑流逝时间，以秒为单位。</param>
-        public void Update(float elapseSeconds)
-        {
-            if (_audioAgentRuntimeState == AudioAgentRuntimeState.Playing)
-            {
-                if (!_source.isPlaying)
-                {
-                    _audioAgentRuntimeState = AudioAgentRuntimeState.End;
-                }
-            }
-            else if (_audioAgentRuntimeState == AudioAgentRuntimeState.FadingOut)
-            {
-                if (_fadeoutTimer > 0f)
-                {
-                    _fadeoutTimer -= elapseSeconds;
-                    _source.volume = _volume * _fadeoutTimer / FADEOUT_DURATION;
-                }
-                else
-                {
-                    Stop();
-                    if (_pendingLoad != null)
+                    break;
+                case AudioAgentRuntimeState.Loading:
+                    // 正在加载：当前请求不再需要，加载完成后再启动待播请求
+                    if (_request != null && !_request.IsTerminal)
                     {
-                        string path = _pendingLoad.Path;
-                        bool bAsync = _pendingLoad.BAsync;
-                        bool bInPool = _pendingLoad.BInPool;
-                        _pendingLoad = null;
-                        Load(path, bAsync, bInPool);
+                        _module.CompleteRequest(_request, AudioPlaybackResult.Preempted);
                     }
 
-                    _source.volume = _volume;
-                }
+                    break;
+                default:
+                    // 淡出中：淡出结束后自然启动待播请求
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 停止当前通道。
+        /// </summary>
+        /// <param name="fadeout">是否淡出。</param>
+        internal void StopCurrent(bool fadeout)
+        {
+            if (_pending != null)
+            {
+                AudioPlaybackRequest pending = _pending;
+                _pending = null;
+                _module.CompleteRequest(pending, AudioPlaybackResult.Stopped);
             }
 
-            _duration += elapseSeconds;
+            if (_request == null)
+            {
+                return;
+            }
+
+            if (fadeout && _state == AudioAgentRuntimeState.Playing && _source != null)
+            {
+                BeginFadeOut(AudioPlaybackResult.Stopped, FadeOutDuration);
+                return;
+            }
+
+            CompleteCurrent(AudioPlaybackResult.Stopped);
+        }
+
+        /// <summary>
+        /// 按请求身份停止，只有匹配本通道当前/待播请求时才生效。
+        /// </summary>
+        internal bool StopRequest(AudioPlaybackRequest request, bool fadeout)
+        {
+            if (request == null)
+            {
+                return false;
+            }
+
+            if (ReferenceEquals(request, _pending))
+            {
+                _pending = null;
+                _module.CompleteRequest(request, AudioPlaybackResult.Stopped);
+                return true;
+            }
+
+            if (!ReferenceEquals(request, _request))
+            {
+                return false;
+            }
+
+            StopCurrent(fadeout);
+            return true;
+        }
+
+        /// <summary>
+        /// 暂停指定请求。
+        /// </summary>
+        internal bool PauseRequest(AudioPlaybackRequest request)
+        {
+            if (!ReferenceEquals(request, _request) || _source == null)
+            {
+                return false;
+            }
+
+            if (_state != AudioAgentRuntimeState.Playing && _state != AudioAgentRuntimeState.FadingOut)
+            {
+                return false;
+            }
+
+            _source.Pause();
+            _stateBeforePause = _state;
+            _state = AudioAgentRuntimeState.Paused;
+            request.State = AudioPlaybackState.Paused;
+            return true;
+        }
+
+        /// <summary>
+        /// 恢复指定请求。
+        /// </summary>
+        internal bool UnPauseRequest(AudioPlaybackRequest request)
+        {
+            if (!ReferenceEquals(request, _request) || _source == null || _state != AudioAgentRuntimeState.Paused)
+            {
+                return false;
+            }
+
+            _source.UnPause();
+            _state = _stateBeforePause == AudioAgentRuntimeState.FadingOut
+                ? AudioAgentRuntimeState.FadingOut
+                : AudioAgentRuntimeState.Playing;
+            request.State = _state == AudioAgentRuntimeState.FadingOut
+                ? AudioPlaybackState.FadingOut
+                : AudioPlaybackState.Playing;
+            return true;
+        }
+
+        /// <summary>
+        /// 通道轮询。
+        /// </summary>
+        /// <param name="realElapseSeconds">真实流逝时间；淡出与暂停不依赖逻辑时间。</param>
+        internal void Update(float realElapseSeconds)
+        {
+            if (_source == null)
+            {
+                return;
+            }
+
+            switch (_state)
+            {
+                case AudioAgentRuntimeState.Playing:
+                    if (_request != null && !_request.IsTerminal && !_request.Loop && !_source.isPlaying)
+                    {
+                        CompleteCurrent(AudioPlaybackResult.NaturalEnd);
+                        StartPending();
+                    }
+
+                    break;
+                case AudioAgentRuntimeState.FadingOut:
+                    _fadeTimer -= realElapseSeconds;
+                    if (_fadeTimer <= 0f)
+                    {
+                        AudioPlaybackResult result = _fadeResult;
+                        CompleteCurrent(result);
+                        StartPending();
+                    }
+                    else
+                    {
+                        float ratio = Mathf.Clamp01(_fadeTimer / Mathf.Max(_fadeDuration, 0.0001f));
+                        _source.volume = _fadeStartVolume * ratio;
+                    }
+
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// 关闭通道：结束当前与待播请求，释放资源租约，但保留 GameObject 以便复用。
+        /// </summary>
+        internal void Shutdown()
+        {
+            if (_pending != null)
+            {
+                AudioPlaybackRequest pending = _pending;
+                _pending = null;
+                _module.CompleteRequest(pending, AudioPlaybackResult.Shutdown);
+            }
+
+            AudioPlaybackRequest current = _request;
+            _request = null;
+            ReleaseChannel();
+            _state = AudioAgentRuntimeState.Disposed;
+            if (current != null)
+            {
+                _module.CompleteRequest(current, AudioPlaybackResult.Shutdown);
+            }
         }
 
         /// <summary>
         /// 销毁音频代理辅助器。
         /// </summary>
-        public void Destroy()
+        internal void Destroy()
         {
+            Shutdown();
             if (_transform != null)
             {
                 Object.Destroy(_transform.gameObject);
             }
 
+            _transform = null;
+            _source = null;
+            _state = AudioAgentRuntimeState.Disposed;
+        }
+
+        private void BeginFadeOut(AudioPlaybackResult result, float duration)
+        {
+            if (_source == null)
+            {
+                CompleteCurrent(result);
+                return;
+            }
+
+            _fadeDuration = Mathf.Max(duration, 0.0001f);
+            _fadeTimer = _fadeDuration;
+            _fadeStartVolume = _volume;
+            _fadeResult = result;
+            _state = AudioAgentRuntimeState.FadingOut;
+            if (_request != null)
+            {
+                _request.State = AudioPlaybackState.FadingOut;
+            }
+        }
+
+        private void StartPending()
+        {
+            if (_pending == null)
+            {
+                return;
+            }
+
+            AudioPlaybackRequest next = _pending;
+            _pending = null;
+            StartRequest(next);
+        }
+
+        private void OnLoaded(AudioPlaybackRequest request, AudioClipLease lease)
+        {
+            if (!ReferenceEquals(request, _request) || request.IsTerminal)
+            {
+                lease.Release();
+                if (ReferenceEquals(request, _request) && request.IsTerminal)
+                {
+                    _request = null;
+                    _loadRequest = null;
+                    ReleaseChannel();
+                    _state = AudioAgentRuntimeState.End;
+                    StartPending();
+                }
+
+                return;
+            }
+
+            _loadRequest = null;
+            AudioClip clip = lease.Clip;
+            if (_source == null || clip == null)
+            {
+                lease.Release();
+                _module.CompleteRequest(request, AudioPlaybackResult.LoadFailed);
+                _request = null;
+                _state = AudioAgentRuntimeState.End;
+                StartPending();
+                return;
+            }
+
+            _source.Stop();
+            _source.clip = clip;
+            _volume = Mathf.Clamp01(request.Volume);
+            _source.volume = _volume;
+            _source.loop = request.Loop;
+            _source.spatialBlend = _category.AudioGroupConfig.SpatialBlend;
+            _audioData = AudioData.Alloc(lease);
+            _source.Play();
+            _state = AudioAgentRuntimeState.Playing;
+            request.State = AudioPlaybackState.Playing;
+            _startTime = Time.realtimeSinceStartup;
+        }
+
+        private void OnLoadFailed(AudioPlaybackRequest request, string reason)
+        {
+            if (!ReferenceEquals(request, _request))
+            {
+                return;
+            }
+
+            _loadRequest = null;
+            if (!request.IsTerminal)
+            {
+                Log.Warning($"[Audio] 播放失败：{request.Location}，原因：{reason}");
+                _module.CompleteRequest(request, AudioPlaybackResult.LoadFailed);
+            }
+
+            _request = null;
+            _state = AudioAgentRuntimeState.End;
+            StartPending();
+        }
+
+        /// <summary>
+        /// 结束当前请求（若有），释放资源并进入空闲。
+        /// </summary>
+        private void CompleteCurrent(AudioPlaybackResult result)
+        {
+            AudioPlaybackRequest current = _request;
+            _request = null;
+            ReleaseChannel();
+            _state = AudioAgentRuntimeState.End;
+            if (current != null)
+            {
+                _module.CompleteRequest(current, result);
+            }
+        }
+
+        /// <summary>
+        /// 清掉通道上的声源与租约，但不改变请求归属。
+        /// </summary>
+        private void ResetChannel()
+        {
+            ReleaseChannel();
+            _state = AudioAgentRuntimeState.None;
+        }
+
+        private void ReleaseChannel()
+        {
+            if (_loadRequest != null)
+            {
+                _loadRequest.Cancel();
+                _loadRequest = null;
+            }
+
+            if (_source != null)
+            {
+                _source.Stop();
+                _source.clip = null;
+                _source.loop = false;
+                _source.volume = _volume;
+            }
+
             if (_audioData != null)
             {
                 AudioData.DeAlloc(_audioData);
+                _audioData = null;
             }
         }
     }
