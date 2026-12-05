@@ -1,3 +1,4 @@
+using System.Threading;
 using Cysharp.Threading.Tasks;
 
 namespace TEngine
@@ -81,6 +82,25 @@ namespace TEngine
             }
 
             return _module.WaitForCompletionAsync(_request);
+        }
+
+        /// <summary>
+        /// 等待本次播放结束，并允许单独取消本次等待。
+        /// </summary>
+        /// <remarks>
+        /// 等待令牌只结束等待：不调用 Stop、不修改播放结果，也不影响其他等待者。
+        /// 循环声音的等待者可以退出，声音继续播放。
+        /// </remarks>
+        /// <param name="cancellationToken">等待取消令牌。</param>
+        /// <returns>结束原因；等待被取消时抛出 <see cref="System.OperationCanceledException"/>。</returns>
+        public UniTask<AudioPlaybackResult> WaitForCompletionAsync(CancellationToken cancellationToken)
+        {
+            if (_module == null)
+            {
+                return UniTask.FromResult(AudioPlaybackResult.None);
+            }
+
+            return _module.WaitForCompletionAsync(_request, cancellationToken);
         }
     }
 }

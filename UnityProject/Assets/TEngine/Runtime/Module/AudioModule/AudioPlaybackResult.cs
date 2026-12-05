@@ -45,5 +45,20 @@ namespace TEngine
         /// 音频模块关闭，请求被终止。
         /// </summary>
         Shutdown,
+
+        /// <summary>
+        /// 跟随目标在使用中失效，且策略为立即停止。
+        /// </summary>
+        TargetLost,
+
+        /// <summary>
+        /// 同限制键的并发上限已满，请求未被接受。
+        /// </summary>
+        ConcurrencyLimited,
+
+        /// <summary>
+        /// 同限制键仍在冷却中，请求未被接受。
+        /// </summary>
+        CooldownLimited,
     }
 }

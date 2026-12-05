@@ -1,6 +1,9 @@
 # 代码研究索引
 
 ## 2026-12-05
+- [AudioModule 升级实现审核与修正](./2026-12-05-audiomodule-upgrade-review.md)
+  - 关键词：AudioModule、AudioClipCache、AudioPlaybackScope、AudioLimitRegistry、取消、交付重入、空间同步、暂停叠加、Editor试听、逻辑回归
+  - 结论：已修正生命周期与工具边界，完整构建及22项回归通过，Unity待验。
 - [AudioModule 修复后实现边界复核](./2026-12-05-audiomodule-implementation-followup.md)
   - 关键词：AudioModule、AudioClipCache、Pending、CancellationToken、PreloadAsync、租约交付、回调重入、UI去重、PlayAt、PlayFollow、TargetLost
   - 结论：先闭合取消与资源边界，方案已补定点和跟随播放，尚未实施。

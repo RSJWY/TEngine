@@ -76,6 +76,26 @@ namespace TEngine
         public float SpatialBlend => spatialBlend;
 
         /// <summary>
+        /// 创建运行时副本；配置归一化只修改副本，不回写 ScriptableObject 源配置。
+        /// </summary>
+        /// <returns>运行时配置副本。</returns>
+        internal AudioGroupConfig CreateRuntimeCopy()
+        {
+            return new AudioGroupConfig
+            {
+                name = name,
+                mute = mute,
+                volume = volume,
+                agentHelperCount = agentHelperCount,
+                spatialBlend = spatialBlend,
+                AudioType = AudioType,
+                audioRolloffMode = audioRolloffMode,
+                minDistance = minDistance,
+                maxDistance = maxDistance,
+            };
+        }
+
+        /// <summary>
         /// 校验距离参数是否可用；越界时给出可定位日志并回落到安全值。
         /// </summary>
         /// <param name="audioType">分类，仅用于日志定位。</param>

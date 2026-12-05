@@ -40,5 +40,10 @@ namespace TEngine
         /// 已销毁状态。
         /// </summary>
         Disposed,
+
+        /// <summary>
+        /// 延迟启动状态：请求已绑定该通道，但因所属播放作用域暂停而暂不加载或发声。
+        /// </summary>
+        Pending,
     }
 }

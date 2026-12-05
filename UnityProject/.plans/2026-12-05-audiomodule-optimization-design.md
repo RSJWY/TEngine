@@ -1,11 +1,11 @@
 # AudioModule 优化方案
 
 - 日期：2026-12-05。
-- 状态：**方案已制定，未执行**。
+- 状态：**第一批/第二批与四项通用能力已实施；第三批按已落地部分标注，Unity 运行验收未完成（见第 9 节）**。
 - 基线：当前磁盘已经存在 AudioPlaybackHandle、AudioPlaybackRequest、AudioClipCache/Lease，以及异步播放、静音语义等修复实现；不按旧版本重新实施。
 - 前置文档：[修复计划与实施记录](./2026-12-05-audiomodule-repair-plan.md)、[新实现边界复核](../conversation-summaries/code-research/2026-12-05-audiomodule-implementation-followup.md)。旧计划记录编译尝试，但 Unity 运行验收仍未完成，本方案不将其视为已验证基线。
-- 本次只编写方案和研究记录；后续执行以用户明确指令为准。
-- 用户已选的追加能力：**音效预设、并发限制与冷却、播放作用域、编辑器试听与声源可视化**（原候选 1/3/7/12）；本次将其纳入设计范围，不据此开始实现。
+- 初次制定时仅授权文档；现有实现已落盘，本轮用户明确要求“审核，有问题直接修改”，本次按当前实现修复并记录证据，见第 10 节。
+- 用户已选的追加能力：**音效预设、并发限制与冷却、播放作用域、编辑器试听与声源可视化**（原候选 1/3/7/12）。第 3–7 节保留设计目标，不将“已有代码”等同“运行验收通过”。
 
 ## 1. 优化目标
 
@@ -138,7 +138,7 @@ Shutdown 后不得存在仍悬挂的预加载任务；无 token 的等待也必�
 | `PlayAt(type, location, worldPosition, ...)` | 提交时复制世界坐标，默认 spatialBlend=1 | 爆炸、落地、撞击 |
 | `PlayFollow(type, location, target, localOffset, ...)` | 使用目标当前世界位置及局部偏移，默认 spatialBlend=1 | 角色脚步、载具引擎、移动环境声 |
 
-以上是拟议 API，当前源码尚不存在。保留已有 Play 签名作为分类默认播放的兼容入口，其当前配置行为不自动改变；业务需要确定的 2D/3D 语义时使用新入口。UI 专用入口固定走 2D，即使某个空间通道此前刚播放过 3D，也不能继承旧状态。
+以上入口已存在于当前源码，实际签名以 IAudioModule 为准。已有 Play 仍提供分类默认播放入口；业务需要确定的 2D/3D 语义时使用新入口。UI 专用入口固定走 2D，即使某个空间通道此前刚播放过 3D，也不能继承旧状态。
 
 三种入口都支持现有 loop、volume、缓存意图、异步加载与播放取消，均返回独立 AudioPlaybackHandle。业务通过 `GameModule.Audio` 调用，不能获取裸 AudioSource 并移动通道 GameObject。
 
@@ -232,10 +232,10 @@ UI 同帧去重先判断：被去重抑制的调用不占并发，也不刷新�
 在 `Assets/TEngine/Editor/AudioModule/` 下组织预设 Inspector、试听服务和 Scene 视图绘制，复用项目 Odin 与现有调试快照模式。运行时代码与热更程序集不得引用 UnityEditor；本轮无需另外引入编辑器插件。
 
 - 预设 Inspector 显示地址解析/校验结果，提供试听、停止、循环试听开关和当前状态。选 Clip 辅助地址必须通过资源收集信息解析；未解析到时显示原因，不回写错误地址。
-- 编辑模式使用受工具独占管理的临时预览对象/预览环境，不进入或初始化整个游戏模块，不改当前场景、不创建持久节点、不修改项目全局音量或游戏缓存。
+- 编辑模式不进入或初始化整个游戏模块，不改当前场景、不创建持久节点、不修改项目全局音量或游戏缓存。审核后采用 Unity Clip 预览接口，不使用无法保证 EditMode 发声的临时 AudioSource。
 - 编辑模式从资源数据库解析已有本地音频用于内容试听；清楚标记这是编辑器资源预览，不把它当成打包加载/热更资源正确性的证据。真实缓存、Mixer 和空间听感在本工程 PlayMode 通过专用试听作用域验证。
 - 运行中试听使用本模块临时 scope。停止试听只停止该 scope，不调用 StopAll/CleanSoundPool，不影响游戏声音。预设预览默认不建立持久缓存保留，禁止修改预设 loop 字段来切换临时循环试听。
-- 工具失活、Inspector 切换目标、脚本重载、进出播放模式及关闭窗口时停止并清理工具自有资源，防止残留循环音与临时 Listener。具体预览实现必须先核实 Unity 2022.3.62f3 可用 API，不把反射内部 AudioUtil 当作确定依赖。
+- 工具失活、Inspector 切换目标、脚本重载、进出播放模式及关闭窗口时清理工具资源。编辑模式反射查找 Unity 2022.3 的 AudioUtil Clip 预览入口，缺失时明确禁用并提示；本轮仅确认本机程序集存在对应方法名，实际发声和清理仍待 Editor 验收。编辑器共享预览通道无法保证与其他 Clip 试听并行隔离：拒绝占用已在使用的通道，试听期间不要再启动其他预览。PlayMode 保持专属作用域隔离，不以本地试听证明 Mixer/空间效果。
 - Scene 视图按当前选择或显式开启的显示开关，绘制声源世界位置、最小/最大距离参考球、跟随目标连线与局部偏移。标签显示请求/作用域、预设、状态和有效参数；距离球为参考范围，不声称等同任意 Custom 曲线的实际静音边界。
 - 调试绘制不每帧创建标签字符串/历史快照，不改声源 Transform，不自动添加/移动场景 AudioListener。默认只画选中声源，避免大量声音时编辑器拥挤。
 
@@ -331,18 +331,70 @@ UI 同帧去重先判断：被去重抑制的调用不占并发，也不刷新�
 
 ## 8. 执行顺序与证据要求
 
-- [ ] A：核对磁盘版本与全部音频调用，执行当前实现的基线场景并保存失败证据。
-- [ ] B：实施第一批生命周期修复，先通过取消、失败、待播、重入与关闭用例。
-- [ ] C1：实施第二批缓存/UI/初始化优化，迁移 UIButton 并补充文档。
-- [ ] C2：补齐 Play2D/PlayAt/PlayFollow、单次空间参数与目标失效策略，验证位置同步、场景生命周期和通道复用清理。
-- [ ] C3：新增 AudioPreset 与参数快照，补齐校验及播放重载；保持按地址入口可用。
-- [ ] C4：新增播放作用域与并发/冷却限制，验证暂停叠加、终态释放、跨域隔离与过期状态回收。
-- [ ] C5：新增 Odin 预设试听和声源可视化，验证工具清理、Editor 程序集边界和游戏播放隔离。
-- [ ] D：采集性能基线，再实施有收益的第三批改进，保存前后可比较数据。
-- [ ] E：完整 .NET 构建、本工程 Unity 编译、EditMode/PlayMode 或明确的本工程运行证据；更新旧修复计划尚未通过的验收项。
+- [x] A：核对磁盘版本与全部音频调用（AudioModule/AudioAgent/AudioCategory/AudioClipCache/Request/Handle + UIButtonClickSoundExtend），确认基线为已含请求身份与租约的版本。
+- [x] B：实施第一批生命周期修复：取消覆盖全过程、待播绑定与单次 Stop 隔离、Loading 立即让位、完成通知队列与最外层发布、缓存句柄创建即持有 + 交付保护、Shutdown/Restart 收尾。
+- [x] C1：实施第二批缓存/UI/初始化优化：规范键 `(PackageName, AssetPath)`、保留意图与代次、UI 专用去重入口 `PlayUiSound`、初始化校验与运行时配置副本、自建根归属保持。
+- [x] C2：补齐 `Play2D`/`PlayAt`/`PlayFollow`、单次空间参数快照、目标失效策略（`TargetLost`），通道复用重置空间残留，暂停/淡出期间持续同步位置。
+- [x] C3：新增 `AudioPreset` 与参数快照、校验与四种播放重载；按地址入口保持可用。
+- [x] C4：新增 `AudioPlaybackScope` 与 `AudioConcurrencyOptions` + `AudioLimitRegistry`，验证暂停门禁叠加、终态占位释放、域隔离与过期清理路径。
+- [x] C5：新增 `Assets/TEngine/Editor/AudioModule/` 预设 Inspector、隔离试听服务与 Scene 声源可视化（菜单默认关闭）。
+- [ ] D：已存在有界并发（4）和共享缓存键合并、部分 `ListPool` 与只读诊断；尚无前后测量，不宣称性能收益，完整性能验收仍待完成。
+- [ ] E：完整 .NET 构建、本工程 Unity 编译、EditMode/PlayMode 或明确的本工程运行证据；更新旧修复计划尚未通过的验收项。**（本轮未完成，原因见第 9 节）**
 
 当前磁盘仍为 Unity **2022.3.62f3**；不使用仅适用于 Unity 6 的项目 CLI。执行时重新确认本工程可用 Editor 与测试依赖，不升级/安装工具、不借其他工程替代验证。旧计划里的手工 Roslyn 编译不等价于完整解决方案构建或 Unity 验收。
 
 测试聚焦上述实际状态与资源风险；不写复制实现的测试。若测试运行条件不足，交付标记“代码完成、验证未完成”并列出缺证据项目，不把纯静态推演记作运行通过。
 
-本方案为纯文档，本次只校验本地链接、空白与变更范围。后续实施保持现有用户修改；不主动创建分支、不提交、不改 Scene/Prefab YAML。涉及 fork 对外功能的说明按用户授权及 fork-docs 规则同步。
+本轮审核包含用户授权的源码修复及文档更新；保持已有用户修改，不创建分支、不提交、不改 Scene/Prefab YAML。
+
+## 9. 执行记录（2026-12-05）
+
+### 9.1 变更文件
+
+运行时（`Assets/TEngine/Runtime/Module/AudioModule/`）：
+
+| 文件 | 动作 |
+|---|---|
+| `AudioSpatialOptions.cs` | 新增：`AudioSpatialMode`、`AudioTargetLostPolicy`、带显式“是否已指定”标记的空间参数结构 |
+| `AudioConcurrencyOptions.cs` | 新增：`AudioLimitDomain`、并发/冷却选项与校验 |
+| `AudioLimitRegistry.cs` | 新增：按限制键占位、冷却提交与回滚、终态释放、过期清理 |
+| `AudioPlaybackScope.cs` | 新增：作用域身份、暂停门禁、批量停止与幂等 Dispose |
+| `AudioPreset.cs` | 新增：ScriptableObject 预设与参数校验、地址辅助 |
+| `AudioPlaybackSnapshot.cs` | 新增：分类/缓存/请求/累计计数的只读诊断快照 |
+| `AudioModule.cs` | 重写：操作作用域 + 完成通知队列、取消收尾、空间入口与预设重载、`PlayUiSound`、作用域与限制接入、启动校验与运行时配置副本、有界批量预加载、诊断快照 |
+| `AudioAgent.cs` | 重写：Pending 延迟启动、Loading 立即让位、单次 Stop 隔离、空间应用/跟随同步/目标失效、复用重置 |
+| `AudioCategory.cs` | 增加状态计数与作用域暂停下发 |
+| `AudioClipCache.cs` | 重写：规范键、句柄创建即持有、可解除完成订阅、保留代次、交付保护、等待者异常隔离、ClearAll 结束等待者 |
+| `AudioPlaybackRequest.cs` | 扩展：空间描述、目标绑定/清理、作用域与限制快照 |
+| `AudioPlaybackHandle.cs` | 增加 `WaitForCompletionAsync(CancellationToken)` 重载 |
+| `AudioPlaybackResult.cs` | 追加 `TargetLost` / `ConcurrencyLimited` / `CooldownLimited` |
+| `AudioAgentRuntimeState.cs` | 追加 `Pending` |
+| `AudioGroupConfig.cs` | 增加 `CreateRuntimeCopy()` |
+| `IAudioModule.cs` | 扩展契约：空间入口、预设重载、`PlayUiSound`、`CreateScope`、`CreateSnapshot` |
+
+业务侧：`UIButtonClickSoundExtend` 迁移到 `PlayUiSound`。
+
+编辑器（`Assets/TEngine/Editor/AudioModule/`，新增 3 个文件）：预设 Inspector（校验 + 地址辅助 + 隔离试听）、`AudioPreviewService`（工具独占预览对象，进出播放模式/重载/切目标时清理）、`AudioSourceSceneView`（菜单开关，只读快照绘制位置/距离球/标签）。
+
+### 9.2 验证证据
+
+- 历史尝试：Roslyn 手工编译同时引用旧 Runtime.dll 和同名源码，留下类型归属冲突错误；不能记为编译通过。本轮以完整解决方案构建结果取代这项编译依据，详见第 10 节。
+- 已尝试但阻塞：`Tools/unity.exe` 不存在，`Packages/com.unity.pipeline` 缺失，`python .codex/scripts/workflow.py doctor` 报 `editor-connection: blocked`；用 `E:/Unity/Editor/2022.3.62f3/Editor/Unity.exe -batchmode -quit` 编译时许可客户端 IPC 超时（返回码 199，日志 `Logs/audiomodule-compile.log`），未进入编译阶段。**因此没有 Unity Editor 编译/EditMode/PlayMode 证据。**
+- 未执行：第 7 节验收矩阵中的全部运行时用例（需要 Editor 或 Player），以及第三批的前后性能对比数据。
+
+### 9.3 仍需补齐（建议下一步）
+
+1. 在可用许可的 Editor 中打开工程，确认 `TEngine.Runtime` / `TEngine.Editor` 编译零错误并落地 `.meta`。
+2. 按第 7 节矩阵跑 PlayMode：取消生命周期、待播/抢占、缓存失败与关闭、3D 定点/跟随、目标丢失、预设、并发冷却、作用域暂停与关闭。
+3. 采集热缓存播放与空闲 Update 的 GC 数据，再决定是否继续第 5.2 节的池化与闭包削减。
+4. 编辑器工具的清理路径（循环试听中切换目标、脚本重载、进出播放模式）需要在真机 Editor 中复验。
+
+## 10. 用户要求的审核修正（2026-12-05）
+
+完整记录见 [升级实现审核与修正](../conversation-summaries/code-research/2026-12-05-audiomodule-upgrade-review.md)。本轮已修正取消的线程归属、缓存交付/取消释放、通知重入、预设/地址限流键与策略冲突、scope 身份和引用清理、暂停原因叠加、待播/加载目标丢失、定点世界坐标保持、参数逐字段合并、初始化回滚和 Editor 试听/可视化边界。
+
+- 完整解决方案构建：**通过，0 错误，32 警告**；已检查包含全部 20 个音频 Runtime 与 3 个音频 Editor 文件。
+- 新增 `Tools/AudioModuleTests/`：**22 个实际源码 + 替身的确定性逻辑回归通过**，没有安装测试依赖；测试范围不包含完整 AudioModule 门面/PlayerLoop 集成。
+- 项目 Wiki 已修正“UI 共享同一播放句柄”等过时描述，补充空间播放、预设、限流、scope 和试听限制。
+- 当前 Unity Editor 已打开本项目，但尚未取得本轮最终源码的 Editor 编译、PlayMode/试听或性能证据；步骤 E 和性能验收仍未完成。此前 CLI/许可问题为历史记录，不据此声称当前 Editor 无法启动。
+- 未提交、未推送，未修改项目依赖、Scene/Prefab YAML 或手写 meta。新增回归工程位于 Tools，不编入游戏程序集。

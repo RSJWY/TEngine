@@ -44,21 +44,29 @@ namespace TEngine
                 }
             }
 
-            string categoryName = _audioMixerGroup != null ? _audioMixerGroup.name : audioGroupConfig.AudioType.ToString();
-            InstanceRoot = new GameObject(Utility.Text.Format("Audio Category - {0}", categoryName)).transform;
-            InstanceRoot.SetParent(module.InstanceRoot);
-            InstanceRoot.localPosition = Vector3.zero;
-
             if (maxChannel <= 0)
             {
                 throw new GameFrameworkException($"音频分类 {audioGroupConfig.AudioType} 的通道数必须大于 0。");
             }
 
-            for (int index = 0; index < maxChannel; index++)
+            string categoryName = _audioMixerGroup != null ? _audioMixerGroup.name : audioGroupConfig.AudioType.ToString();
+            InstanceRoot = new GameObject(Utility.Text.Format("Audio Category - {0}", categoryName)).transform;
+            InstanceRoot.SetParent(module.InstanceRoot);
+            InstanceRoot.localPosition = Vector3.zero;
+
+            try
             {
-                AudioAgent audioAgent = new AudioAgent();
-                audioAgent.Init(module, this, index);
-                _audioAgents.Add(audioAgent);
+                for (int index = 0; index < maxChannel; index++)
+                {
+                    AudioAgent audioAgent = new AudioAgent();
+                    _audioAgents.Add(audioAgent);
+                    audioAgent.Init(module, this, index);
+                }
+            }
+            catch
+            {
+                Destroy();
+                throw;
             }
         }
 
@@ -208,6 +216,40 @@ namespace TEngine
             for (int i = 0; i < _audioAgents.Count; i++)
             {
                 _audioAgents[i].Update(realElapseSeconds);
+            }
+        }
+
+        /// <summary>
+        /// 统计各运行时状态的通道数量，供只读诊断使用。
+        /// </summary>
+        /// <param name="pending">待播（含作用域延迟启动）数量。</param>
+        /// <param name="loading">加载中数量。</param>
+        /// <param name="playing">播放中数量。</param>
+        /// <param name="paused">暂停数量。</param>
+        /// <param name="fadingOut">淡出中数量。</param>
+        internal void CollectStateCounts(ref int pending, ref int loading, ref int playing, ref int paused, ref int fadingOut)
+        {
+            for (int i = 0; i < _audioAgents.Count; i++)
+            {
+                _audioAgents[i].CountStates(ref pending, ref loading, ref playing, ref paused, ref fadingOut);
+            }
+        }
+
+        /// <summary>
+        /// 应用作用域暂停门禁到本分类的通道。
+        /// </summary>
+        /// <param name="scope">作用域。</param>
+        /// <param name="paused">是否暂停。</param>
+        internal void ApplyScopePause(AudioPlaybackScope scope, bool paused)
+        {
+            for (int i = 0; i < _audioAgents.Count; i++)
+            {
+                AudioAgent agent = _audioAgents[i];
+                AudioPlaybackRequest current = agent.CurrentRequest;
+                if (current != null && ReferenceEquals(current.Scope, scope))
+                {
+                    agent.ApplyScopePause(paused);
+                }
             }
         }
 
