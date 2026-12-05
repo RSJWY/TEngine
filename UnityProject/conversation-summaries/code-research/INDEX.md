@@ -1,6 +1,9 @@
 # 代码研究索引
 
 ## 2026-12-05
+- [热更程序集清单与依赖顺序研究](./2026-12-05-hot-update-assembly-manifest-load-order-research.md)
+  - 关键词：HotUpdateAssemblyManifest、CompilationPipeline、assemblyReferences、拓扑排序、GameProto、GameLogic、ProcedureLoadAssembly、CodePackage、PDB
+  - 结论：已接入依赖优先清单同步与运行时加载，Player 验证待做。
 - [AudioModule 升级实现审核与修正](./2026-12-05-audiomodule-upgrade-review.md)
   - 关键词：AudioModule、AudioClipCache、AudioPlaybackScope、AudioLimitRegistry、取消、交付重入、空间同步、暂停叠加、Editor试听、逻辑回归
   - 结论：已修正生命周期与工具边界，完整构建及22项回归通过，Unity待验。

@@ -31,6 +31,7 @@ namespace Procedure
         private bool _loadMetadataAssemblyWait;
         private Assembly _mainLogicAssembly;
         private List<Assembly> _hotfixAssemblyList;
+        private List<string> _hotUpdateAssemblyNames;
         private IFsm<IProcedureModule> _procedureOwner;
         private UpdateSetting _setting;
         private readonly Dictionary<string, byte[]> _pdbBytesCache = new Dictionary<string, byte[]>();
@@ -54,6 +55,12 @@ namespace Procedure
         {
             _loadAssemblyComplete = false;
             _hotfixAssemblyList = new List<Assembly>();
+            _hotUpdateAssemblyNames = HotUpdateAssemblyManifest.Normalize(_setting.HotUpdateAssemblies);
+
+            if (_setting.Enable)
+            {
+                _hotUpdateAssemblyNames = await GetHotUpdateAssemblyNamesAsync();
+            }
 
             if (_setting.Enable)
             {
@@ -81,7 +88,7 @@ namespace Procedure
                     // 必须先于 dll 循环：dll 在 LoadAssetSuccess 中立即 Assembly.Load，需要 pdb 字节已就位。
                     if (_setting.WillGeneratePdb)
                     {
-                        foreach (string hotUpdateDllName in _setting.HotUpdateAssemblies)
+                        foreach (string hotUpdateDllName in _hotUpdateAssemblyNames)
                         {
                             string pdbAssetName = Path.GetFileNameWithoutExtension(hotUpdateDllName) + ".pdb";
                             Log.Debug($"LoadAsset (pdb): [ {pdbAssetName} ] from package [ {_assemblyPackageName} ]");
@@ -115,7 +122,7 @@ namespace Procedure
 #endif
 
                     // 加载热更 dll
-                    foreach (string hotUpdateDllName in _setting.HotUpdateAssemblies)
+                    foreach (string hotUpdateDllName in _hotUpdateAssemblyNames)
                     {
                         var assetLocation = hotUpdateDllName;
                         if (!_enableAddressable)
@@ -201,29 +208,99 @@ namespace Procedure
         {
             _hotfixAssemblyList.Clear();
             Assembly mainLogicAssembly = null;
+            string mainLogicAssemblyName = Path.GetFileNameWithoutExtension(_setting.LogicMainDllName);
+            var hotUpdateAssemblies = new Dictionary<string, Assembly>(StringComparer.Ordinal);
+            var requestedHotUpdateAssemblyNames = new HashSet<string>(
+                _hotUpdateAssemblyNames.Select(Path.GetFileNameWithoutExtension), StringComparer.Ordinal);
+
             foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (string.Compare(_setting.LogicMainDllName, $"{assembly.GetName().Name}.dll",
-                        StringComparison.Ordinal) == 0)
+                string assemblyName = assembly.GetName().Name;
+                if (string.Equals(mainLogicAssemblyName, assemblyName, StringComparison.Ordinal))
                 {
                     mainLogicAssembly = assembly;
                 }
 
-                foreach (var hotUpdateDllName in _setting.HotUpdateAssemblies)
+                if (requestedHotUpdateAssemblyNames.Contains(assemblyName) && !hotUpdateAssemblies.ContainsKey(assemblyName))
                 {
-                    if (hotUpdateDllName == $"{assembly.GetName().Name}.dll")
-                    {
-                        _hotfixAssemblyList.Add(assembly);
-                    }
+                    hotUpdateAssemblies.Add(assemblyName, assembly);
                 }
+            }
 
-                if (mainLogicAssembly != null && _hotfixAssemblyList.Count == _setting.HotUpdateAssemblies.Count)
+            // AppDomain 返回顺序不稳定；按清单顺序组装与运行时实际加载一致的列表。
+            foreach (string hotUpdateDllName in _hotUpdateAssemblyNames)
+            {
+                string assemblyName = Path.GetFileNameWithoutExtension(hotUpdateDllName);
+                if (hotUpdateAssemblies.TryGetValue(assemblyName, out Assembly assembly))
                 {
-                    break;
+                    _hotfixAssemblyList.Add(assembly);
                 }
             }
 
             return mainLogicAssembly;
+        }
+
+        private async UniTask<List<string>> GetHotUpdateAssemblyNamesAsync()
+        {
+            List<string> configuredAssemblies = HotUpdateAssemblyManifest.Normalize(_setting.HotUpdateAssemblies);
+            string manifestLocation = Path.GetFileNameWithoutExtension(HotUpdateAssemblyManifest.ManifestJsonAssetName);
+            if (!_enableAddressable)
+            {
+                manifestLocation = Utility.Path.GetRegularPath(Path.Combine(
+                    "Assets",
+                    _setting.AssemblyTextAssetPath,
+                    _setting.HotUpdateAssemblySubPath,
+                    HotUpdateAssemblyManifest.ManifestJsonAssetName));
+            }
+
+            UnityEngine.Object manifestAsset = null;
+            byte[] jsonBytes = null;
+            try
+            {
+                if (!_resourceModule.CheckLocationValid(manifestLocation, _assemblyPackageName))
+                {
+                    Log.Warning($"[HotUpdateManifest] 清单不存在，回退 UpdateSetting.HotUpdateAssemblies。Location:{manifestLocation}, Package:{_assemblyPackageName}");
+                    return configuredAssemblies;
+                }
+
+                if (IsArchivePackage)
+                {
+                    var rawFile = await _resourceModule.LoadAssetAsync<RawFileObject>(manifestLocation, default, _assemblyPackageName);
+                    manifestAsset = rawFile;
+                    jsonBytes = rawFile?.GetBytes();
+                }
+                else
+                {
+                    var textAsset = await _resourceModule.LoadAssetAsync<TextAsset>(manifestLocation, default, _assemblyPackageName);
+                    manifestAsset = textAsset;
+                    jsonBytes = textAsset?.bytes;
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[HotUpdateManifest] 清单加载失败，回退 UpdateSetting.HotUpdateAssemblies。Location:{manifestLocation}, Error:{e.Message}");
+                return configuredAssemblies;
+            }
+            finally
+            {
+                if (manifestAsset != null)
+                {
+                    _resourceModule.UnloadAsset(manifestAsset);
+                }
+            }
+
+            List<string> manifestAssemblies = HotUpdateAssemblyManifest.FromJsonBytes(jsonBytes);
+            var configuredSet = new HashSet<string>(configuredAssemblies, StringComparer.Ordinal);
+            if (manifestAssemblies.Count == 0 ||
+                manifestAssemblies.Count != configuredAssemblies.Count ||
+                !configuredSet.SetEquals(manifestAssemblies))
+            {
+                Log.Warning($"[HotUpdateManifest] 清单与 UpdateSetting.HotUpdateAssemblies 不匹配，回退设置列表。Manifest:[{string.Join(", ", manifestAssemblies)}], Setting:[{string.Join(", ", configuredAssemblies)}]");
+                return configuredAssemblies;
+            }
+
+            Log.Debug($"[HotUpdateManifest] 使用依赖顺序加载热更程序集。Count:{manifestAssemblies.Count}, List:{string.Join(", ", manifestAssemblies)}");
+            return manifestAssemblies;
         }
 
         private bool IsArchivePackage => _setting.GetRuntimePackage(_assemblyPackageName)?.BuildPipeline == RuntimePackageBuildPipeline.ArchiveFileBuildPipeline;
@@ -419,6 +496,77 @@ namespace Procedure
                 _loadMetadataAssemblyComplete = _loadMetadataAssemblyWait && 0 == _loadMetadataAssetCount;
                 _resourceModule.UnloadAsset(asset);
             }
+        }
+    }
+
+    /// <summary>
+    /// 热更程序集运行时清单。列表顺序即 Assembly.Load 顺序；编辑器侧按程序集引用关系生成。
+    /// </summary>
+    [Serializable]
+    public sealed class HotUpdateAssemblyManifest
+    {
+        public const string ManifestJsonAssetName = "HotUpdateAssemblyManifest.json.bytes";
+
+        public List<string> HotUpdateAssemblies = new List<string>();
+
+        public string ToJson()
+        {
+            return JsonUtility.ToJson(new SerializedData
+            {
+                HotUpdateAssemblies = Normalize(HotUpdateAssemblies),
+            }, true);
+        }
+
+        public static List<string> FromJsonBytes(byte[] jsonBytes)
+        {
+            if (jsonBytes == null || jsonBytes.Length == 0)
+            {
+                return new List<string>();
+            }
+
+            try
+            {
+                string json = System.Text.Encoding.UTF8.GetString(jsonBytes);
+                var data = JsonUtility.FromJson<SerializedData>(json);
+                return Normalize(data?.HotUpdateAssemblies);
+            }
+            catch (Exception e)
+            {
+                Debug.LogError($"[HotUpdateManifest] 解析 JSON 失败：{e.Message}");
+                return new List<string>();
+            }
+        }
+
+        public static List<string> Normalize(IEnumerable<string> assemblies)
+        {
+            if (assemblies == null)
+            {
+                return new List<string>();
+            }
+
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var result = new List<string>();
+            foreach (string assembly in assemblies)
+            {
+                if (string.IsNullOrWhiteSpace(assembly))
+                {
+                    continue;
+                }
+
+                string normalizedAssembly = assembly.Trim();
+                if (seen.Add(normalizedAssembly))
+                {
+                    result.Add(normalizedAssembly);
+                }
+            }
+
+            return result;
+        }
+
+        [Serializable]
+        private sealed class SerializedData
+        {
+            public List<string> HotUpdateAssemblies = new List<string>();
         }
     }
 }
