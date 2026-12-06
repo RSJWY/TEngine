@@ -2,6 +2,10 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-06
+
+- UI 层级加入 HUD、Popup、Loading，保留旧层级 ID；补齐容量检查、动态 Widget/特效重排、全屏遮挡豁免及关闭/输入状态一致性，加载页与输入弹窗迁至专用层。源码逻辑回归与构建证据见研究记录，真实 Unity 验证待补。详见 [ui-expansion.md](ui-expansion.md)。
+
 ## 2026-12-05
 
 - 修复版本线切换时旧缓存目录残留：`AppVersionLineGuard` 原先委托的 `ClearAllBundleFiles()` 是 YooAsset 包级清理，只作用于当前包自己的沙盒根（即新版本线 `appline-{新版本}/{包名}/`），旧版本线 `appline-{旧版本}/` 整棵目录不属于任何已初始化的包，跨版本升级会逐次累积残留。新增 `IResourceModule.ClearOtherAppVersionLineCaches()`：同步扫描缓存根下所有 `appline-*` 目录，删除与当前版本线（`appline-{当前版本}`，经 `SanitizePathSegment` 同规则清洗后比对）不匹配的整棵目录；多开实例（`instance-{id}`）位于 appline 目录内部，随旧版本线一并清除；单个目录删除失败只记日志，不影响其余目录与启动流程。核心逻辑拆为 `ResourceModule.ClearAppVersionLineDirectories(cacheRoot, currentLine)` 静态方法（可注入任意临时目录验证）。守卫改为调用该函数 + 既有 `ClearPackageVersionRecords()`，不再调用包级 `ClearAllBundleFiles`。详见 [app-version-line.md](app-version-line.md)。

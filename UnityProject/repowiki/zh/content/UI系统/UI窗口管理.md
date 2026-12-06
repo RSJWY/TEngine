@@ -1,5 +1,7 @@
 # UI窗口管理
 
+> 当前 Fork 的八层顺序、HUD/Popup/Loading、动态 Widget/特效重排及容量约束见 [UI层级与排序](UI层级与排序.md)。以下为通用窗口管理说明；深度与遮挡规则以该专题和当前源码为准。
+
 <cite>
 **本文引用的文件**
 - [UIModule.cs](file://Assets/GameScripts/HotFix/GameLogic/Module/UIModule/UIModule.cs)
@@ -204,7 +206,7 @@ UIWindow <.. UIModule : "被管理"
 
 ### WindowAttribute：窗口特性
 作用与属性：
-- 窗口层级：支持Bottom/UI/Top/Tips/System五层
+- 窗口层级：支持 Bottom/HUD/UI/Top/Popup/Tips/Loading/System 八层，旧五层枚举值保留，层 ID 与绘制顺序分离
 - 资源定位：Location可覆盖默认按类名命名的资源名
 - 全屏标记：FullScreen决定窗口可见性传播策略
 - 资源来源：FromResources指示是否从Resources加载
@@ -276,7 +278,7 @@ ILG["ILoginUI"] --> LG
 ## 性能考量
 - 资源加载：优先使用异步加载，避免阻塞主线程；资源来源选择FromResources或资源包按需权衡
 - 窗口栈与排序：OnSortWindowDepth按层级与栈序计算sortingOrder，减少不必要的Canvas层级切换
-- 可见性控制：OnSetWindowVisible仅对最顶层可见窗口启用交互，降低Raycaster压力
+- 可见性控制：按全屏遮挡与显式豁免控制显隐，并保存/恢复 Raycaster 状态；模态背景点击拦截由 Prefab 遮罩负责，不是自动只让栈顶交互
 - 更新循环：UIWindow内部按需收集子UIWidget更新列表，避免全量遍历
 - 隐藏延时：HideTimeToClose配合定时器，避免频繁显隐造成的抖动与GC
 

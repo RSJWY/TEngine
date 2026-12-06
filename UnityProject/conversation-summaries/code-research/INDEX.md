@@ -1,5 +1,10 @@
 # 代码研究索引
 
+## 2026-12-06
+- [UI 框架层级扩充评估](./2026-12-06-ui-layer-extension-review.md)
+  - 关键词：UILayer、UIModule、UIWindow、UIWidget、HUD、Popup、Loading、FullScreen、GetTopVisibleWindow、UIEffectSortingOrder
+  - 结论：已扩八层并补排序显隐，29项逻辑回归通过，Unity待验。
+
 ## 2026-12-05
 - [热更程序集清单与依赖顺序研究](./2026-12-05-hot-update-assembly-manifest-load-order-research.md)
   - 关键词：HotUpdateAssemblyManifest、CompilationPipeline、assemblyReferences、拓扑排序、GameProto、GameLogic、ProcedureLoadAssembly、CodePackage、PDB

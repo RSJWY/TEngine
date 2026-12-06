@@ -26,6 +26,7 @@ GameModule.UI.HideUI<ExampleUI>();
 GameModule.UI.CloseUI<ExampleUI>();
 ```
 
-UILayer 包括 Bottom/UI/Top/Tips/System。资源地址必须与收集器相符。
+UILayer 绘制顺序为 Bottom/HUD/UI/Top/Popup/Tips/Loading/System，旧枚举 ID 保留，不按 ID 大小排序；每层最多 20 个条目（含隐藏/加载中），子 Canvas/特效偏移限制为 0–99。HUD 默认受全屏遮挡，常驻窗口可声明 `IgnoreFullScreenOcclusion = true`；Popup 输入阻断仍由 Prefab 遮罩负责。`GetTopVisibleWindow` 才过滤隐藏/未就绪窗口，旧 `GetTopWindow` 查询栈条目。详见项目 Wiki 的 `UI系统/UI层级与排序.md`。
+Widget 生命周期会登记/注销 Canvas、Raycaster、UIEffectSortingOrder；运行期直接增删/移动原生节点后调用窗口 `RefreshHierarchy()`。资源地址必须与收集器相符。
 OnUpdate 只在需要逐帧行为时覆写；没有必要把所有刷新放进 Update。
 `AddUIEvent` 的限制见 [事件](event-system.md)，Widget 创建见 [ui-patterns.md](ui-patterns.md)。

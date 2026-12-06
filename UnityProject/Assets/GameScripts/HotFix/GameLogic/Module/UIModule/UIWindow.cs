@@ -24,13 +24,14 @@ namespace GameLogic
         
         public Canvas Canvas => _canvas;
 
-        private Canvas[] _childCanvas;
+        private readonly Dictionary<Canvas, int> _canvasOffsets = new Dictionary<Canvas, int>();
 
         private GraphicRaycaster _raycaster;
         
         public GraphicRaycaster GraphicRaycaster => _raycaster;
 
-        private GraphicRaycaster[] _childRaycaster;
+        private readonly Dictionary<GraphicRaycaster, bool> _raycasterStates = new Dictionary<GraphicRaycaster, bool>();
+        private readonly HashSet<UIEffectSortingOrder> _sortingEffects = new HashSet<UIEffectSortingOrder>();
 
         public override UIType Type => UIType.Window;
 
@@ -68,6 +69,9 @@ namespace GameLogic
         /// 是否为全屏窗口。
         /// </summary>
         public virtual bool FullScreen { private set; get; } = false;
+
+        /// <summary>仅豁免全屏遮挡；不影响主动隐藏。</summary>
+        public bool IgnoreFullScreenOcclusion { get; internal set; }
 
         /// <summary>
         /// 是内部资源无需AB加载。
@@ -107,25 +111,14 @@ namespace GameLogic
                         return;
                     }
 
-                    var oldOrder = _canvas.sortingOrder;
-                    // 设置父类
-                    _canvas.sortingOrder = value;
-                    // 设置子类
-                    // int depth = value;
-                    for (int i = 0; i < _childCanvas.Length; i++)
-                    {
-                        var canvas = _childCanvas[i];
-                        if (canvas != _canvas)
-                        {
-                            // depth += 5; //注意递增值
-                            // canvas.sortingOrder = depth;
-                            canvas.sortingOrder = value + (canvas.sortingOrder - oldOrder);
-                        }
-                    }
+                    if (value < short.MinValue || (long)value + UIModule.WINDOW_DEEP - 1 > short.MaxValue)
+                        throw new ArgumentOutOfRangeException(nameof(value), "Window depth exceeds the Canvas sortingOrder range.");
 
+                    _canvas.sortingOrder = value;
+                    ApplyHierarchy(Visible);
 
                     // 虚函数
-                    if (Visible)
+                    if (Visible && _isCreate)
                     {
                         _OnSortDepth();
                     }
@@ -158,28 +151,18 @@ namespace GameLogic
             {
                 if (_canvas != null)
                 {
-                    int setLayer = value ? UIModule.WINDOW_SHOW_LAYER : UIModule.WINDOW_HIDE_LAYER;
-                    if (_canvas.gameObject.layer == setLayer)
-                        return;
+                    bool changed = Visible != value;
+                    if (changed)
+                        ApplyHierarchy(value);
 
-                    // 显示设置
-                    _canvas.gameObject.layer = setLayer;
-                    for (int i = 0; i < _childCanvas.Length; i++)
-                    {
-                        _childCanvas[i].gameObject.layer = setLayer;
-                    }
-
-                    if (value && _isCreate)
+                    if (value && _isCreate && (changed || _isSortingOrderDirty))
                     {
                         _isSortingOrderDirty = false;
                         _OnSortDepth();
                     }
 
-                    // 交互设置
-                    Interactable = value;
-
                     // 虚函数
-                    if (_isCreate)
+                    if (changed && _isCreate)
                     {
                         OnSetVisible(value);
                     }
@@ -188,33 +171,108 @@ namespace GameLogic
         }
 
         /// <summary>
-        /// 窗口交互性。
+        /// 原生动态增删/移动组件后显式刷新；Widget 生命周期会自动注册和注销。
+        /// 已登记 Canvas 保留其窗口内偏移，不通过每帧扫描同步。
         /// </summary>
-        private bool Interactable
+        public void RefreshHierarchy()
         {
-            get
+            if (_canvas == null || IsDestroyed)
+                return;
+
+            foreach (var canvas in new List<Canvas>(_canvasOffsets.Keys))
+                if (canvas == null || !canvas.transform.IsChildOf(transform))
+                    _canvasOffsets.Remove(canvas);
+            foreach (var raycaster in new List<GraphicRaycaster>(_raycasterStates.Keys))
+                if (raycaster == null || !raycaster.transform.IsChildOf(transform))
+                    _raycasterStates.Remove(raycaster);
+            _sortingEffects.RemoveWhere(effect => effect == null || !effect.transform.IsChildOf(transform));
+            RegisterHierarchy(transform);
+        }
+
+        internal void RegisterHierarchy(Transform root)
+        {
+            if (_canvas == null || root == null || IsDestroyed)
+                return;
+
+            int parentOffset = 0;
+            var parentCanvas = root == transform ? null : root.parent?.GetComponentInParent<Canvas>();
+            if (parentCanvas != null && parentCanvas != _canvas)
+                parentOffset = ClampCanvasOffset(parentCanvas.sortingOrder - Depth, parentCanvas.name);
+
+            foreach (var canvas in root.GetComponentsInChildren<Canvas>(true))
             {
-                if (_raycaster != null)
+                if (canvas != _canvas && !_canvasOffsets.ContainsKey(canvas))
                 {
-                    return _raycaster.enabled;
+                    int offset = ClampCanvasOffset((long)parentOffset + canvas.sortingOrder, canvas.name);
+                    _canvasOffsets.Add(canvas, offset);
                 }
-                else
-                {
-                    return false;
-                }
+            }
+            foreach (var raycaster in root.GetComponentsInChildren<GraphicRaycaster>(true))
+                if (!_raycasterStates.ContainsKey(raycaster))
+                    _raycasterStates.Add(raycaster, raycaster.enabled);
+            foreach (var effect in root.GetComponentsInChildren<UIEffectSortingOrder>(true))
+            {
+                _sortingEffects.Add(effect);
+                effect.ResetCache();
             }
 
-            set
+            ApplyHierarchy(Visible);
+        }
+
+        internal void UnregisterHierarchy(Transform root)
+        {
+            if (root == null)
+                return;
+            foreach (var canvas in root.GetComponentsInChildren<Canvas>(true))
+                _canvasOffsets.Remove(canvas);
+            foreach (var raycaster in root.GetComponentsInChildren<GraphicRaycaster>(true))
+                _raycasterStates.Remove(raycaster);
+            foreach (var effect in root.GetComponentsInChildren<UIEffectSortingOrder>(true))
+                _sortingEffects.Remove(effect);
+        }
+
+        private int ClampCanvasOffset(long offset, string canvasName)
+        {
+            if (offset >= 0 && offset < UIModule.WINDOW_DEEP)
+                return (int)offset;
+            Log.Warning($"UI {WindowName}/{canvasName} Canvas offset {offset} is outside [0, {UIModule.WINDOW_DEEP - 1}]; clamped to its window slot.");
+            return offset < 0 ? 0 : UIModule.WINDOW_DEEP - 1;
+        }
+
+        private void ApplyHierarchy(bool visible)
+        {
+            bool wasVisible = Visible;
+            if (wasVisible && !visible)
             {
-                if (_raycaster != null)
-                {
-                    _raycaster.enabled = value;
-                    for (int i = 0; i < _childRaycaster.Length; i++)
-                    {
-                        _childRaycaster[i].enabled = value;
-                    }
-                }
+                // 保存业务在可见期间设置的输入状态；纯重排不能重新启用被业务禁用的射线。
+                foreach (var raycaster in new List<GraphicRaycaster>(_raycasterStates.Keys))
+                    if (raycaster != null)
+                        _raycasterStates[raycaster] = raycaster.enabled;
             }
+            int layer = visible ? UIModule.WINDOW_SHOW_LAYER : UIModule.WINDOW_HIDE_LAYER;
+            _canvas.gameObject.layer = layer;
+            foreach (var entry in _canvasOffsets)
+            {
+                if (entry.Key == null)
+                    continue;
+                entry.Key.sortingLayerID = _canvas.sortingLayerID;
+                entry.Key.sortingOrder = Depth + entry.Value;
+                entry.Key.gameObject.layer = layer;
+            }
+            foreach (var entry in _raycasterStates)
+                if (entry.Key != null)
+                {
+                    if (!visible)
+                        entry.Key.enabled = false;
+                    else if (!wasVisible)
+                        entry.Key.enabled = entry.Value;
+                }
+            foreach (var effect in _sortingEffects)
+                if (effect != null)
+                {
+                    effect.RefreshOrder(Depth, Depth + UIModule.WINDOW_DEEP - 1);
+                    effect.SetWindowLayer(layer);
+                }
         }
 
         /// <summary>
@@ -345,6 +403,9 @@ namespace GameLogic
                 BindMemberProperty();
                 RegisterEvent();
                 OnCreate();
+                // 包含 OnCreate 中直接添加的组件，不只是在加载完成时缓存一次。
+                RefreshHierarchy();
+                _isSortingOrderDirty = true;
             }
         }
 
@@ -426,6 +487,7 @@ namespace GameLogic
 
         internal void InternalDestroy(bool isShutDown = false)
         {
+            IsDestroyed = true;
             _isCreate = false;
 
             RemoveAllUIEvent();
@@ -449,7 +511,12 @@ namespace GameLogic
                 _panel = null;
             }
             
-            IsDestroyed = true;
+            IsPrepare = false;
+            _canvasOffsets.Clear();
+            _raycasterStates.Clear();
+            _sortingEffects.Clear();
+            _canvas = null;
+            _raycaster = null;
 
             if (!isShutDown)
             {
@@ -493,8 +560,7 @@ namespace GameLogic
 
             // 获取组件
             _raycaster = _panel.GetComponent<GraphicRaycaster>();
-            _childCanvas = _panel.GetComponentsInChildren<Canvas>(true);
-            _childRaycaster = _panel.GetComponentsInChildren<GraphicRaycaster>(true);
+            RegisterHierarchy(transform);
 
             // 通知UI管理器
             IsPrepare = true;

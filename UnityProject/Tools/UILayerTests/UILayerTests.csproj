@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>8632;0649;0169</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="TestDoubles.cs" />
+    <Compile Include="RegressionTests.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/WindowAttribute.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/UIModule.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/UIWindow.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/UIWidget.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/UIBase.cs" />
+    <Compile Include="../../Assets/GameScripts/HotFix/GameLogic/Module/UIModule/Expansion/Utility/UIEffectSortingOrder.cs" />
+  </ItemGroup>
+</Project>

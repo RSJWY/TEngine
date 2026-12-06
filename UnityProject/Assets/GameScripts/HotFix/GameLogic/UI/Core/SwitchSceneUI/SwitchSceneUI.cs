@@ -5,7 +5,7 @@ using TEngine;
 
 namespace GameLogic
 {
-	[Window(UILayer.UI, location : "SwitchSceneUI")]
+	[Window(UILayer.Loading, location : "SwitchSceneUI", fullScreen: true)]
 	public partial class SwitchSceneUI
 	{
 		private string _cachedTip;

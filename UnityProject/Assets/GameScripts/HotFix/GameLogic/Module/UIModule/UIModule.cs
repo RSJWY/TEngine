@@ -22,8 +22,8 @@ namespace GameLogic
         private ErrorLogger _errorLogger;                       // 错误日志记录器
 
         // 常量定义
-        public const int LAYER_DEEP = 2000; 
-        public const int WINDOW_DEEP = 100;
+        public const int LAYER_DEEP = UILayerUtility.LayerDepth;
+        public const int WINDOW_DEEP = UILayerUtility.WindowDepth;
         public const int WINDOW_HIDE_LAYER = 2; // Ignore Raycast
         public const int WINDOW_SHOW_LAYER = 5; // UI
 
@@ -209,6 +209,27 @@ namespace GameLogic
                 return string.Empty;
 
             return lastOne.WindowName;
+        }
+
+        public string GetTopWindow(UILayer layer) => GetTopWindow((int)layer);
+
+        /// <summary>返回顶部可见且已就绪的窗口；旧 GetTopWindow 仍查询栈条目。</summary>
+        public string GetTopVisibleWindow() => GetTopVisibleWindowInternal(null);
+
+        public string GetTopVisibleWindow(int layer) => GetTopVisibleWindowInternal(layer);
+
+        public string GetTopVisibleWindow(UILayer layer) => GetTopVisibleWindow((int)layer);
+
+        private string GetTopVisibleWindowInternal(int? layer)
+        {
+            for (int i = _uiStack.Count - 1; i >= 0; i--)
+            {
+                var window = _uiStack[i];
+                if ((!layer.HasValue || window.WindowLayer == layer.Value) &&
+                    window.IsPrepare && !window.IsDestroyed && !window.IsHide && window.Visible)
+                    return window.WindowName;
+            }
+            return string.Empty;
         }
 
         /// <summary>
@@ -453,6 +474,9 @@ namespace GameLogic
                 window.InternalDestroy();
                 _uiStack.RemoveAt(i);
             }
+            if (withOut != null && _uiStack.Contains(withOut))
+                OnSortWindowDepth(withOut.WindowLayer);
+            OnSetWindowVisible();
         }
 
         /// <summary>
@@ -460,17 +484,7 @@ namespace GameLogic
         /// </summary>
         public void CloseAllWithOut<T>() where T : UIWindow
         {
-            for (int i = _uiStack.Count - 1; i >= 0; i--)
-            {
-                UIWindow window = _uiStack[i];
-                if (window.GetType() == typeof(T))
-                {
-                    continue;
-                }
-
-                window.InternalDestroy();
-                _uiStack.RemoveAt(i);
-            }
+            CloseAllWithOut(GetWindow(typeof(T).FullName));
         }
 
         private void OnWindowPrepare(UIWindow window)
@@ -483,13 +497,12 @@ namespace GameLogic
 
         private void OnSortWindowDepth(int layer)
         {
-            int depth = layer * LAYER_DEEP;
+            int index = 0;
             for (int i = 0; i < _uiStack.Count; i++)
             {
                 if (_uiStack[i].WindowLayer == layer)
                 {
-                    _uiStack[i].Depth = depth;
-                    depth += WINDOW_DEEP;
+                    _uiStack[i].Depth = UILayerUtility.GetWindowDepth(layer, index++);
                 }
             }
         }
@@ -500,22 +513,11 @@ namespace GameLogic
             for (int i = _uiStack.Count - 1; i >= 0; i--)
             {
                 UIWindow window = _uiStack[i];
-                if (isHideNext == false)
-                {
-                    if (window.IsHide)
-                    {
-                        continue;
-                    }
-                    window.Visible = true;
-                    if (window.IsPrepare && window.FullScreen)
-                    {
-                        isHideNext = true;
-                    }
-                }
-                else
-                {
-                    window.Visible = false;
-                }
+                bool visible = !window.IsHide && !window.IsDestroyed &&
+                               (!isHideNext || window.IgnoreFullScreenOcclusion);
+                window.Visible = visible;
+                if (visible && window.IsPrepare && window.FullScreen)
+                    isHideNext = true;
             }
         }
         
@@ -532,6 +534,7 @@ namespace GameLogic
             {
                 string assetName = string.IsNullOrEmpty(attribute.Location) ? type.Name : attribute.Location;
                 window.Init(type.FullName, attribute.WindowLayer, attribute.FullScreen, assetName, attribute.FromResources, attribute.HideTimeToClose);
+                window.IgnoreFullScreenOcclusion = attribute.IgnoreFullScreenOcclusion;
             }
             else
             {
@@ -553,6 +556,7 @@ namespace GameLogic
             {
                 string assetName = string.IsNullOrEmpty(attribute.Location) ? type.Name : attribute.Location;
                 window.Init(type.FullName, attribute.WindowLayer, attribute.FullScreen, assetName, attribute.FromResources, attribute.HideTimeToClose);
+                window.IgnoreFullScreenOcclusion = attribute.IgnoreFullScreenOcclusion;
             }
             else
             {
@@ -675,33 +679,20 @@ namespace GameLogic
                 throw new GameFrameworkException($"Window {window.WindowName} is exist.");
             }
 
-            // 获取插入到所属层级的位置
-            int insertIndex = -1;
+            // 先验证整层槽位范围和容量，超量时不改变现有栈或发起资源加载。
+            int countInLayer = 0;
             for (int i = 0; i < _uiStack.Count; i++)
             {
                 if (window.WindowLayer == _uiStack[i].WindowLayer)
-                {
-                    insertIndex = i + 1;
-                }
+                    countInLayer++;
             }
+            UILayerUtility.GetWindowDepth(window.WindowLayer, countInLayer);
 
-            // 如果没有所属层级，找到相邻层级
-            if (insertIndex == -1)
-            {
-                for (int i = 0; i < _uiStack.Count; i++)
-                {
-                    if (window.WindowLayer > _uiStack[i].WindowLayer)
-                    {
-                        insertIndex = i + 1;
-                    }
-                }
-            }
-
-            // 如果是空栈或没有找到插入位置
-            if (insertIndex == -1)
-            {
-                insertIndex = 0;
-            }
+            int sortOrder = UILayerUtility.GetSortOrder(window.WindowLayer);
+            int insertIndex = 0;
+            while (insertIndex < _uiStack.Count &&
+                   UILayerUtility.GetSortOrder(_uiStack[insertIndex].WindowLayer) <= sortOrder)
+                insertIndex++;
 
             // 最后插入到堆栈
             _uiStack.Insert(insertIndex, window);

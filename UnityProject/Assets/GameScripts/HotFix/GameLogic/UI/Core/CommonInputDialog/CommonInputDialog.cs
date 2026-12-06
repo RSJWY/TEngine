@@ -17,7 +17,7 @@ namespace GameLogic
     /// 结构参考 CommonToastUI：全屏遮罩拦截背景点击，点击遮罩等同取消；
     /// 通过 UserData 传入 InputDialogData 驱动显示，确认时通过 Action&lt;InputDialogResult&gt; 回调。
     /// </summary>
-    [Window(UILayer.Tips, location: "CommonInputDialogUI")]
+    [Window(UILayer.Popup, location: "CommonInputDialogUI")]
     public class CommonInputDialogUI : UIWindow
     {
         #region 脚本工具生成的代码
