@@ -156,7 +156,8 @@ namespace TEngine
                 if (config.EnablePublishCopy)
                 {
                     var publishVersion = ResolvePackageVersion(config, runtimePackage.PackageName);
-                    PublishBuiltPackage(config, runtimePackage.PackageName, buildResult.OutputPackageDirectory, publishVersion);
+                    var publishDirectory = PublishBuiltPackage(config, runtimePackage.PackageName, buildResult.OutputPackageDirectory, publishVersion);
+                    RecordPublishDirectory(config, runtimePackage.PackageName, publishVersion, publishDirectory);
                 }
             }
 
@@ -170,6 +171,9 @@ namespace TEngine
             }
 
             AssetDatabase.Refresh();
+
+            // 资源包阶段完成后先输出摘要：即使后续 Player 构建失败，也能看到本次更新包的版本、体积与上传目标。
+            LogBuildSummary(config);
 
             if (buildPlayer || config.BuildPlayer)
             {
@@ -438,6 +442,44 @@ namespace TEngine
             return Path.GetFullPath(publishRoot).Replace('\\', '/');
         }
 
+        /// <summary>
+        /// 发布整理的目标目录，严格对齐运行时远端目录结构：
+        /// {PublishRoot}/{项目名}/{平台}/{App版本线}/{资源包名}/
+        /// 与 UpdateSetting.GetPackageHostServerURL 拼出的
+        /// {ResDownloadPath}/{项目名}/{平台}/{AppVersionLine}/{资源包名}/ 一一对应，可整目录上传。
+        /// </summary>
+        public static string GetPublishPackageDirectory(BuildConfig config, string packageName)
+        {
+            var targetDirectory = Path.Combine(
+                GetPublishOutputRoot(config),
+                GetPublishProjectName(),
+                GetRemotePlatformName(config.BuildTarget),
+                GetPublishAppVersionLine(),
+                packageName);
+            return Path.GetFullPath(targetDirectory).Replace('\\', '/');
+        }
+
+        /// <summary>远端路径里的项目名段，与 UpdateSetting.GetProjectName() 保持一致。</summary>
+        public static string GetPublishProjectName()
+        {
+            var updateSetting = Settings.UpdateSetting;
+            if (updateSetting != null)
+            {
+                return updateSetting.GetProjectName();
+            }
+
+            var productName = PlayerSettings.productName;
+            return string.IsNullOrWhiteSpace(productName) ? "Demo" : productName.Trim();
+        }
+
+        /// <summary>远端路径里的 App 版本线段，与 UpdateSetting.GetAppVersionLine() 保持一致；为空时不产生该层目录。</summary>
+        public static string GetPublishAppVersionLine()
+        {
+            var updateSetting = Settings.UpdateSetting;
+            var versionLine = updateSetting != null ? updateSetting.GetAppVersionLine() : string.Empty;
+            return string.IsNullOrWhiteSpace(versionLine) ? string.Empty : versionLine.Trim();
+        }
+
         public static string GetRemotePlatformName(BuildTarget target)
         {
             return target switch
@@ -584,24 +626,24 @@ namespace TEngine
             return true;
         }
 
-        private static void PublishBuiltPackage(BuildConfig config, string packageName, string outputPackageDirectory)
+        private static string PublishBuiltPackage(BuildConfig config, string packageName, string outputPackageDirectory)
         {
-            PublishBuiltPackage(config, packageName, outputPackageDirectory, config.PackageVersion);
+            return PublishBuiltPackage(config, packageName, outputPackageDirectory, config.PackageVersion);
         }
 
-        private static void PublishBuiltPackage(BuildConfig config, string packageName, string outputPackageDirectory, string packageVersion)
+        /// <summary>
+        /// 把构建输出整目录拷到发布目录，返回发布目标目录（未拷贝时返回空串）。
+        /// 目标结构见 <see cref="GetPublishPackageDirectory"/>，与运行时远端 URL 同构。
+        /// </summary>
+        private static string PublishBuiltPackage(BuildConfig config, string packageName, string outputPackageDirectory, string packageVersion)
         {
             if (string.IsNullOrWhiteSpace(outputPackageDirectory) || !Directory.Exists(outputPackageDirectory))
             {
                 Debug.LogWarning($"[Publish] 构建输出目录不存在，跳过整理: {packageName} => {outputPackageDirectory}");
-                return;
+                return string.Empty;
             }
 
-            var publishRoot = GetPublishOutputRoot(config);
-            var remotePlatformName = GetRemotePlatformName(config.BuildTarget);
-            // 扁平化：Releases/Publish/{平台}/{包名}/，不再按项目名分子目录。
-            var targetDirectory = Path.Combine(publishRoot, remotePlatformName, packageName);
-            targetDirectory = Path.GetFullPath(targetDirectory).Replace('\\', '/');
+            var targetDirectory = GetPublishPackageDirectory(config, packageName);
 
             if (config.CleanPublishPackageDirectory && Directory.Exists(targetDirectory))
             {
@@ -614,6 +656,7 @@ namespace TEngine
             var versionRecordPath = Path.Combine(targetDirectory, "_build_version.txt");
             File.WriteAllText(versionRecordPath, packageVersion ?? string.Empty);
             Debug.Log($"[Publish] 发布整理完成: {packageName} => {targetDirectory}");
+            return targetDirectory;
         }
 
         private static Dictionary<string, DateTime> GetPackageVersionDirectories(BuildConfig config, string packageName)
@@ -996,6 +1039,132 @@ namespace TEngine
             catch (Exception e)
             {
                 Debug.LogWarning($"[BuildWithConfig] 统计包体积失败（忽略）：{packageName} - {e.Message}");
+            }
+        }
+
+        /// <summary>把发布整理结果回填到同名同版本的构建记录上，供摘要使用。</summary>
+        private static void RecordPublishDirectory(BuildConfig config, string packageName, string packageVersion, string publishDirectory)
+        {
+            if (config == null || string.IsNullOrWhiteSpace(publishDirectory))
+            {
+                return;
+            }
+
+            for (int i = config.PackageRecords.Count - 1; i >= 0; i--)
+            {
+                var record = config.PackageRecords[i];
+                if (string.Equals(record.PackageName, packageName, StringComparison.Ordinal) &&
+                    string.Equals(record.PackageVersion, packageVersion, StringComparison.Ordinal))
+                {
+                    record.PublishDirectory = publishDirectory;
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 输出本次构建的资源包摘要：平台、版本线、每包版本/文件数/体积、发布目录与上传目标。
+        /// 只输出资源包产物信息，不含任何鉴权凭据。
+        /// </summary>
+        public static void LogBuildSummary(BuildConfig config)
+        {
+            if (config == null || config.PackageRecords.Count <= 0)
+            {
+                return;
+            }
+
+            var versionLine = GetPublishAppVersionLine();
+            var lines = new List<string>
+            {
+                "[BuildSummary] ===== 资源包摘要 =====",
+                $"[BuildSummary] 平台: {config.BuildTarget} | 版本线(远端目录层): {(string.IsNullOrEmpty(versionLine) ? "(无)" : versionLine)} | 版本号模式: {config.PackageVersionMode}",
+            };
+
+            long totalFiles = 0;
+            long totalBytes = 0;
+
+            foreach (var record in config.PackageRecords)
+            {
+                var measureDirectory = string.IsNullOrWhiteSpace(record.PublishDirectory)
+                    ? record.OutputDirectory
+                    : record.PublishDirectory;
+                var (fileCount, sizeBytes) = CountFilesAndSize(measureDirectory);
+                totalFiles += fileCount;
+                totalBytes += sizeBytes;
+
+                lines.Add($"[BuildSummary] 包 {record.PackageName} | 版本 {record.PackageVersion} | 文件 {fileCount} | 体积 {FormatBytes(sizeBytes)} | 构建目录 {record.OutputDirectory}");
+
+                if (string.IsNullOrWhiteSpace(record.PublishDirectory))
+                {
+                    continue;
+                }
+
+                lines.Add($"[BuildSummary] 包 {record.PackageName} | 发布目录 {record.PublishDirectory}");
+                var remoteUrl = TryGetRemoteUrl(record.PackageName);
+                if (!string.IsNullOrWhiteSpace(remoteUrl))
+                {
+                    lines.Add($"[BuildSummary] 包 {record.PackageName} | 上传目标 {remoteUrl}");
+                }
+            }
+
+            lines.Add($"[BuildSummary] 合计 {config.PackageRecords.Count} 个包 | 文件 {totalFiles} | 体积 {FormatBytes(totalBytes)}");
+            if (!config.EnablePublishCopy)
+            {
+                lines.Add("[BuildSummary] 未启用发布整理：只有构建输出目录，没有可直接上传的目录。");
+            }
+            lines.Add("[BuildSummary] ======================");
+
+            Debug.Log(string.Join("\n", lines));
+        }
+
+        private static (int FileCount, long SizeBytes) CountFilesAndSize(string directory)
+        {
+            if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+            {
+                return (0, 0);
+            }
+
+            var files = Directory.GetFiles(directory, "*", SearchOption.AllDirectories);
+            long sizeBytes = 0;
+            foreach (var file in files)
+            {
+                sizeBytes += new FileInfo(file).Length;
+            }
+
+            return (files.Length, sizeBytes);
+        }
+
+        private static string FormatBytes(long bytes)
+        {
+            if (bytes < 1024)
+            {
+                return $"{bytes} B";
+            }
+
+            string[] units = { "KB", "MB", "GB", "TB" };
+            double value = bytes;
+            int unit = -1;
+            do
+            {
+                value /= 1024d;
+                unit++;
+            }
+            while (value >= 1024d && unit < units.Length - 1);
+
+            return $"{value:0.##} {units[unit]}";
+        }
+
+        /// <summary>按运行时同样的拼接规则给出该包的上传目标 URL；取不到时返回空串。</summary>
+        private static string TryGetRemoteUrl(string packageName)
+        {
+            try
+            {
+                var updateSetting = Settings.UpdateSetting;
+                return updateSetting != null ? updateSetting.GetPackageHostServerURL(packageName) : string.Empty;
+            }
+            catch (Exception)
+            {
+                return string.Empty;
             }
         }
 

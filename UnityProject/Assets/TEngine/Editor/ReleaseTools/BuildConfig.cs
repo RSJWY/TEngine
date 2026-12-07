@@ -254,6 +254,8 @@ namespace TEngine
         public string PackageName;
         public string PackageVersion;
         public string OutputDirectory;
+        /// <summary>发布整理后的目录（对齐运行时远端结构）；未启用发布整理时为空。</summary>
+        public string PublishDirectory;
         /// <summary>输出目录字节数（含 OutputCache 清理后的最终产物）。</summary>
         public long OutputSizeBytes;
     }

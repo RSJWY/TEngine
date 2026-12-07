@@ -219,7 +219,8 @@ namespace TEngine
         [ReadOnly]
         [LabelText("输出规则")]
         [ShowIf(nameof(IsPublishCopyEnabled))]
-        private string PublishRuleText => $"{_publishRoot}/{PublishPlatformName}/{{资源包名}}";
+        [MultiLineProperty(2)]
+        private string PublishRuleText => $"发布根目录/项目名/平台/版本线/资源包名（与运行时远端 URL 同构）\n{ReleaseTools.GetPublishPackageDirectory(CreateConfig(), "{资源包名}")}";
 
         [TabGroup("Pages", "发布与Player")]
         [BoxGroup("Pages/发布与Player/发布整理")]
@@ -2832,7 +2833,7 @@ namespace TEngine
             _cachedToolbarStatus =
                 $"平台: {_buildTarget}  |  版本: {GetPreviewVersionText()}  |  资源包: {_cachedPackageSummary}";
             _cachedPublishPackagePreviewText = string.Join("\n", GetCurrentPackageNames().Select(packageName =>
-                $"{_publishRoot}/{PublishPlatformName}/{packageName}"));
+                ReleaseTools.GetPublishPackageDirectory(config, packageName)));
 
             RebuildFlowSteps(config);
         }
@@ -2857,7 +2858,7 @@ namespace TEngine
 
             AddFlowStep(config.EnablePublishCopy,
                 "发布整理",
-                $"拷贝到 {config.PublishRoot}/{ReleaseTools.GetRemotePlatformName(config.BuildTarget)}/{{资源包名}}",
+                $"拷贝到 {ReleaseTools.GetPublishPackageDirectory(config, "{资源包名}")}",
                 "发布整理未启用，跳过");
 
             AddFlowStep(config.MinimalPackage,
