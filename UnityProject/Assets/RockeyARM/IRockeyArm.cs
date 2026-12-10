@@ -56,7 +56,7 @@ namespace RockeyArm
 
         /// <summary>
         /// 启动授权验证（异步版）。
-        /// <remarks>设备指纹在主线程计算（依赖 SystemInfo API），枚举与锁内 IO 在线程池执行，await 后回到主线程。</remarks>
+        /// <remarks>启动时采集主板、CPU和固定MAC；枚举与锁内 IO 在线程池执行，await 后回到主线程。</remarks>
         /// </summary>
         /// <returns>验证是否通过；失败时已通过 LicenseError 事件与 LastError 报告具体原因。</returns>
         UniTask<bool> CheckPermissionsAsync(CancellationToken cancellationToken = default);
@@ -81,7 +81,8 @@ namespace RockeyArm
         Expired,
         NotAuthorized,          // 本产品未授权（锁内返回 6）
         UnknownLockResult,
-        UnsupportedPlatform     // 当前平台不支持加密锁（仅 Windows / Linux x86_64）
+        UnsupportedPlatform,    // 当前平台不支持加密锁（仅 Windows / Linux x86_64）
+        DeviceInfoUnavailable   // 主板、CPU或固定MAC读取失败/无效
     }
 
     /// <summary>授权错误完整诊断信息。</summary>

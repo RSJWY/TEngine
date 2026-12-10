@@ -11,38 +11,25 @@
 // - TEngine 工程请改用适配层 RockeyArmModule（继承 Module、桥接 TEngine.Log 与 GameEvent），不要直接注册本类。
 
 using System;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading;
 using Cysharp.Threading.Tasks;
-using UnityEngine;
 
 namespace RockeyArm
 {
     /// <summary>
-    /// RockeyArmManager（锁内程序版 v2.1，零 PIN、零匿名读账本、UUID 会话、完整错误诊断）
+    /// RockeyArmManager（锁内程序版，零 PIN、零匿名读账本、UUID 会话、完整错误诊断）。
+    /// 密码和账本全锁在狗内；绑定 / 校验 / 防回退 / 到期 / 使用统计全部在锁内 exe（0x0002）完成。
     ///
-    /// 架构一句话：密码和账本全锁在狗肚子里。
-    /// 绑定 / 校验 / 防回退 / 到期 / 使用统计全部在锁内 exe（0x0002）完成，
-    /// 软件只调 Dongle_RunExeFile 递数据收结果，全程零 PIN。
+    /// v2.1：厂商 API 错误翻译、LicenseErrorInfo / LastError、锁内诊断包。
+    /// v2.3：去框架化，生命周期 Init / Release，日志委托注入，普通 C# 错误事件。
     ///
-    /// v2.1：
-    /// 1. 厂商 API 错误码完整翻译；
-    /// 2. 新增 LicenseErrorInfo / LastError；
-    /// 3. 区分“Dongle API 调用失败”和“锁内程序返回内部错误”；
-    /// 4. 支持锁内诊断包，能解析 0x6A83 这类锁内系统错误码。
-    ///
-    /// v2.3（去框架化）：
-    /// 1. 不再继承 TEngine.Module：生命周期改为 Init() / Release()（Release 幂等，可重复调用）；
-    /// 2. 日志改为委托注入（InfoLogger / WarningLogger / ErrorLogger），不再直用 TEngine.Log；
-    /// 3. 授权错误改为普通 C# 事件 LicenseError（结构化 LicenseErrorInfo），不再走 GameEvent；
-    /// 4. TEngine 适配层见 TEngine/RockeyArmModule.cs（桥接 Module 生命周期、TEngine.Log、GameEvent）。
-    ///
-    /// 调用内部EXE前填写的数据
-    /// 0~31  指纹 SHA256(deviceUniqueIdentifier)
-    /// 32~35 UTC 秒，低字节在前
-    /// 36~51 会话 UUID（软件启动时生成一次，全程固定）
-    /// 52~55 APP_ID（写死，如 0xA101）
+    /// v5 双系统绑定输入：
+    /// 0~31   主板SN+CPU签名主指纹
+    /// 32~35  UTC 秒，低字节在前
+    /// 36~51  会话 UUID（软件启动时生成一次，全程固定）
+    /// 52~55  APP_ID
+    /// 56~59  固定MAC数量(1~2)
+    /// 60~123 最多两个独立MAC哈希；锁内要求主指纹一致且MAC集合有交集。
     /// </summary>
     public sealed partial class RockeyArmManager : IRockeyArm
     {
@@ -73,8 +60,8 @@ namespace RockeyArm
         /// <inheritdoc />
         public LicenseErrorInfo LastError { get; private set; }
 
-        /// <summary>设备指纹缓存：CheckPermissions（主线程）算一次，之后线程池直接用。</summary>
-        byte[] _fp;
+        /// <summary>主板+CPU主指纹与固定MAC集合：启动时采集一次，看门狗复用。</summary>
+        RockeyDeviceBinding _binding;
 
         /// <summary>本次进程会话 UUID：CheckPermissions 时生成一次，整个运行期不变。</summary>
         byte[] _sessionUuid;
@@ -202,8 +189,6 @@ namespace RockeyArm
         public void CheckPermissions(Action onSuccess)
         {
 #if UNITY_EDITOR
-            // UNITY_EDITOR 宏短路：编辑器无狗环境默认放行；联调真狗请临时注释本段。
-            // 打包后本分支不参与编译，恒走真实校验。
             IsLicensed = true;
             Info(Tag("Editor 下跳过加密锁校验（UNITY_EDITOR 宏控制）"));
             onSuccess?.Invoke();
@@ -217,10 +202,13 @@ namespace RockeyArm
 
             IsLicensed = false;
             SessionToken = null;
+            if (!TryPrepareBinding("启动授权验证", out GuardResult captureError))
+            {
+                CompleteStartupCheck(captureError, onSuccess);
+                return;
+            }
 
-            _fp = GetDeviceFingerprint();
             _sessionUuid = Guid.NewGuid().ToByteArray();
-
             GuardResult result = FindMyDog("启动授权验证");
             CompleteStartupCheck(result, onSuccess);
 #endif
@@ -230,8 +218,6 @@ namespace RockeyArm
         public async UniTask<bool> CheckPermissionsAsync(CancellationToken cancellationToken = default)
         {
 #if UNITY_EDITOR
-            // UNITY_EDITOR 宏短路：编辑器无狗环境默认放行；联调真狗请临时注释本段。
-            // 打包后本分支不参与编译，恒走真实校验。
             IsLicensed = true;
             Info(Tag("Editor 下跳过加密锁校验（UNITY_EDITOR 宏控制）"));
             await UniTask.CompletedTask;
@@ -246,11 +232,10 @@ namespace RockeyArm
 
             IsLicensed = false;
             SessionToken = null;
+            if (!TryPrepareBinding("启动授权验证", out GuardResult captureError))
+                return CompleteStartupCheck(captureError, null);
 
-            // 指纹依赖 SystemInfo API，必须在主线程计算；会话 UUID 全程固定。
-            _fp = GetDeviceFingerprint();
             _sessionUuid = Guid.NewGuid().ToByteArray();
-
             GuardResult result = await UniTask.RunOnThreadPool(
                 () => FindMyDog("启动授权验证"), cancellationToken: cancellationToken);
 
@@ -362,18 +347,19 @@ namespace RockeyArm
         }
 
         /// <summary>
-        /// 调锁内“登记员”：递指纹 + 时间 + 会话 UUID，收通行证 + 到期时间。
+        /// 调锁内“登记员”：递主指纹、固定MAC集合、时间和会话UUID，收通行证与到期时间。
         /// 可能被看门狗从线程池调用，严禁在这里碰 Unity API。
         /// </summary>
         GuardResult RunGuard(string stage)
         {
-            if (_fp == null || _fp.Length != FP_LEN)
+            if (_binding == null || _binding.MainFingerprint.Length != FP_LEN ||
+                _binding.MacFingerprints.Length < 1 || _binding.MacFingerprints.Length > MAC_SLOT_COUNT)
             {
                 return GuardResult.FromError(RET_API_FAILED, MakeSimpleError(
-                    RockeyErrorKind.DongleApiFailed,
+                    RockeyErrorKind.DeviceInfoUnavailable,
                     stage,
                     "授权校验初始化异常!",
-                    "设备指纹缓存为空，必须先调用 CheckPermissions"));
+                    "设备绑定缓存为空，必须先调用 CheckPermissions"));
             }
 
             if (_sessionUuid == null || _sessionUuid.Length != 16)
@@ -395,12 +381,19 @@ namespace RockeyArm
             }
 
             byte[] buf = new byte[IO_LEN];
-            Array.Copy(_fp, 0, buf, 0, FP_LEN);
-
+            Array.Copy(_binding.MainFingerprint, 0, buf, 0, FP_LEN);
             uint now = (uint)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             Array.Copy(BitConverter.GetBytes(now), 0, buf, OFF_TIME, 4);
             Array.Copy(_sessionUuid, 0, buf, OFF_UUID, 16);
             Array.Copy(BitConverter.GetBytes(APP_ID), 0, buf, OFF_APPID, 4);
+            Array.Copy(BitConverter.GetBytes((uint)_binding.MacFingerprints.Length), 0, buf, OFF_MAC_COUNT, 4);
+            for (int i = 0; i < _binding.MacFingerprints.Length; i++)
+            {
+                if (_binding.MacFingerprints[i].Length != FP_LEN)
+                    return GuardResult.FromError(RET_API_FAILED, MakeSimpleError(
+                        RockeyErrorKind.DeviceInfoUnavailable, stage, "设备MAC指纹异常!"));
+                Array.Copy(_binding.MacFingerprints[i], 0, buf, OFF_MACS + i * FP_LEN, FP_LEN);
+            }
 
             uint apiRes = RockeyArmNative.Dongle_RunExeFile(_hDongle, EXE_FILE_ID, buf, IO_LEN, out int mainRet);
             if (apiRes != DONGLE_SUCCESS)
@@ -430,10 +423,26 @@ namespace RockeyArm
             return result;
         }
 
-        static byte[] GetDeviceFingerprint()
+        bool TryPrepareBinding(string stage, out GuardResult errorResult)
         {
-            using (var sha = SHA256.Create())
-                return sha.ComputeHash(Encoding.UTF8.GetBytes(SystemInfo.deviceUniqueIdentifier));
+            errorResult = null;
+            if (RockeyDeviceIdentity.TryCapture(APP_ID, out RockeyDeviceBinding binding, out string error))
+            {
+                _binding = binding;
+                Info(Tag("设备绑定采集: " + binding.Description));
+                Info(Tag("主板+CPU主指纹: " + BitConverter.ToString(binding.MainFingerprint)));
+                for (int i = 0; i < binding.MacFingerprints.Length; i++)
+                    Info(Tag($"MAC{i}指纹: " + BitConverter.ToString(binding.MacFingerprints[i])));
+                return true;
+            }
+
+            _binding = null;
+            errorResult = GuardResult.FromError(RET_API_FAILED, MakeSimpleError(
+                RockeyErrorKind.DeviceInfoUnavailable,
+                stage,
+                "无法读取本机主板、CPU或固定网卡信息!",
+                error + "；Linux请先运行install-device-id-read-rules.sh并重启后检查"));
+            return false;
         }
 
         /// <summary>
@@ -607,7 +616,7 @@ namespace RockeyArm
             {
                 case RET_OK: return "通过";
                 case RET_FIRST_BIND: return "首次绑定成功";
-                case RET_WRONG_DEVICE: return "换电脑/设备指纹不匹配";
+                case RET_WRONG_DEVICE: return "主板/CPU不符、MAC无交集或旧格式绑定";
                 case RET_ERROR: return "锁内程序内部出错";
                 case RET_TIME_BACK: return "检测到系统时间回退";
                 case RET_EXPIRED: return "授权已到期";
@@ -666,6 +675,10 @@ namespace RockeyArm
                 case 10: return "账本绑定标志内容异常";
                 case 11: return "生成通行证";
                 case 12: return "读取产品ID";
+                case 13: return "首绑写入MAC指纹";
+                case 14: return "首绑写入v5绑定元数据";
+                case 15: return "读取v5绑定元数据";
+                case 16: return "读取已绑定MAC指纹";
                 default: return "未定义阶段";
             }
         }

@@ -1,0 +1,2 @@
+拷贝ft.rules到 /etc/udev/rules.d
+重新插拔加密锁。

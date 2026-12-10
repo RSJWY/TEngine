@@ -1,0 +1,2 @@
+ACTION=="add",SUBSYSTEM=="usb", ATTRS{idVendor}=="096e", ATTRS{idProduct}=="0209", MODE:="0777",SYMLINK+="usb_rockeyarm"
+ACTION=="add",SUBSYSTEM=="usb", ATTRS{idVendor}=="096e", ATTRS{idProduct}=="020A", MODE:="0777",SYMLINK+="usb_rockeyarm"

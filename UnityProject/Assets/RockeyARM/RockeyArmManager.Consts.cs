@@ -13,12 +13,15 @@ namespace RockeyArm
 
         const uint DEADLINE_PERMANENT = 0xFFFFFFFF; // 到期时间：永久授权
 
-        // v3 协议长度：32 指纹 + 4 时间 + 16 会话 UUID + 4 产品ID
-        const int IO_LEN = 56;
+        // v5：主板+CPU主指纹32 + 时间4 + UUID16 + 产品ID4 + MAC数量4 + 两个MAC哈希64。
+        const int IO_LEN = 124;
         const int FP_LEN = 32;
+        const int MAC_SLOT_COUNT = 2;
         const int OFF_TIME = 32;
         const int OFF_UUID = 36;
         const int OFF_APPID = 52;
+        const int OFF_MAC_COUNT = 56;
+        const int OFF_MACS = 60;
 
         const uint APP_ID = 0x6ACDF146;  // 本产品ID，写死；多产品共狗就共用同一个ID
 
