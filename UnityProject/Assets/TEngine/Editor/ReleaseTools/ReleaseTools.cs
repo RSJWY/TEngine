@@ -444,17 +444,18 @@ namespace TEngine
 
         /// <summary>
         /// 发布整理的目标目录，严格对齐运行时远端目录结构：
-        /// {PublishRoot}/{项目名}/{平台}/{App版本线}/{资源包名}/
+        /// {PublishRoot}/{项目名}/{平台}/{App版本线}/{App版本号}/{资源包名}/
         /// 与 UpdateSetting.GetPackageHostServerURL 拼出的
-        /// {ResDownloadPath}/{项目名}/{平台}/{AppVersionLine}/{资源包名}/ 一一对应，可整目录上传。
+        /// {ResDownloadPath}/{项目名}/{平台}/{AppVersionLine}/{版本号}/{资源包名}/ 一一对应，可整目录上传。
         /// </summary>
-        public static string GetPublishPackageDirectory(BuildConfig config, string packageName)
+        public static string GetPublishPackageDirectory(BuildConfig config, string packageName, string packageVersion)
         {
             var targetDirectory = Path.Combine(
                 GetPublishOutputRoot(config),
                 GetPublishProjectName(),
                 GetRemotePlatformName(config.BuildTarget),
                 GetPublishAppVersionLine(),
+                packageVersion ?? string.Empty,
                 packageName);
             return Path.GetFullPath(targetDirectory).Replace('\\', '/');
         }
@@ -643,7 +644,13 @@ namespace TEngine
                 return string.Empty;
             }
 
-            var targetDirectory = GetPublishPackageDirectory(config, packageName);
+            if (string.IsNullOrWhiteSpace(packageVersion))
+            {
+                Debug.LogWarning($"[Publish] 版本号为空，跳过整理: {packageName} => {outputPackageDirectory}");
+                return string.Empty;
+            }
+
+            var targetDirectory = GetPublishPackageDirectory(config, packageName, packageVersion);
 
             if (config.CleanPublishPackageDirectory && Directory.Exists(targetDirectory))
             {

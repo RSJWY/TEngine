@@ -220,7 +220,7 @@ namespace TEngine
         [LabelText("输出规则")]
         [ShowIf(nameof(IsPublishCopyEnabled))]
         [MultiLineProperty(2)]
-        private string PublishRuleText => $"发布根目录/项目名/平台/版本线/资源包名（与运行时远端 URL 同构）\n{ReleaseTools.GetPublishPackageDirectory(CreateConfig(), "{资源包名}")}";
+        private string PublishRuleText => $"发布根目录/项目名/平台/版本线/版本号/资源包名（与运行时远端 URL 同构）\n{ReleaseTools.GetPublishPackageDirectory(CreateConfig(), "{资源包名}", "{版本号}")}";
 
         [TabGroup("Pages", "发布与Player")]
         [BoxGroup("Pages/发布与Player/发布整理")]
@@ -2833,7 +2833,7 @@ namespace TEngine
             _cachedToolbarStatus =
                 $"平台: {_buildTarget}  |  版本: {GetPreviewVersionText()}  |  资源包: {_cachedPackageSummary}";
             _cachedPublishPackagePreviewText = string.Join("\n", GetCurrentPackageNames().Select(packageName =>
-                ReleaseTools.GetPublishPackageDirectory(config, packageName)));
+                ReleaseTools.GetPublishPackageDirectory(config, packageName, GetPreviewPackageVersion(config, packageName))));
 
             RebuildFlowSteps(config);
         }
@@ -2858,7 +2858,7 @@ namespace TEngine
 
             AddFlowStep(config.EnablePublishCopy,
                 "发布整理",
-                $"拷贝到 {ReleaseTools.GetPublishPackageDirectory(config, "{资源包名}")}",
+                $"拷贝到 {ReleaseTools.GetPublishPackageDirectory(config, "{资源包名}", "{版本号}")}",
                 "发布整理未启用，跳过");
 
             AddFlowStep(config.MinimalPackage,
@@ -2908,6 +2908,23 @@ namespace TEngine
             return string.IsNullOrWhiteSpace(_packageVersion)
                 ? "(自动生成)"
                 : _packageVersion;
+        }
+
+        /// <summary>发布目录预览用的包版本号：PerPackage 取各包版本，Unified 取统一版本。</summary>
+        private string GetPreviewPackageVersion(BuildConfig config, string packageName)
+        {
+            if (config.PackageVersionMode == PackageVersionMode.PerPackage && _perPackageVersions != null)
+            {
+                foreach (var entry in _perPackageVersions)
+                {
+                    if (string.Equals(entry.PackageName, packageName, StringComparison.Ordinal))
+                    {
+                        return string.IsNullOrWhiteSpace(entry.Version) ? "(自动生成)" : entry.Version;
+                    }
+                }
+            }
+
+            return string.IsNullOrWhiteSpace(config.PackageVersion) ? "(自动生成)" : config.PackageVersion;
         }
 
         private string GetPreviewBuildPackageText()
