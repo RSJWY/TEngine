@@ -3602,6 +3602,14 @@ namespace TEngine
             if (_packageVersionMode == PackageVersionMode.PerPackage)
             {
                 SyncPerPackageVersionList();
+                // 切换为独立模式时，把统一版本号同步到所有包，避免沿用各包之前残留的独立版本号
+                if (!string.IsNullOrWhiteSpace(_packageVersion))
+                {
+                    foreach (var entry in _perPackageVersions)
+                    {
+                        entry.Version = _packageVersion;
+                    }
+                }
             }
 
             OnSettingsChanged();
