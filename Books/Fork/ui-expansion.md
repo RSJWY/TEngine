@@ -279,6 +279,56 @@ TEngine 的 `SetSpriteExtensions` 在 `Assets/TEngine/Runtime/Module/ResourceMod
 
 **修复**：迁移时连同 `.meta` 一起复制可尽量保留 GUID，但跨项目 GUID 实际会变。已使用这些组件的 Prefab 需重新拖拽引用，或用 Unity 的 `Consolidate` 工具批量重定向。
 
+## UI 八层与动态排序（2026-12-06）
+
+### 背景
+
+加载页与普通业务页共层、输入弹窗与 Toast 共层，无法稳定表达覆盖关系；原深度分配、加载时一次性子 Canvas 缓存和全局 FullScreen 遮挡也存在容量及动态节点边界。
+
+### 改动摘要
+
+- 绘制顺序为 `Bottom → HUD → UI → Top → Popup → Tips → Loading → System`。旧 ID Bottom=0/UI=1/Top=2/Tips=3/System=4 保留，新增 HUD=5/Popup=6/Loading=7；实际排序由 `UILayerUtility` 映射。
+- 沿用 2000/100 槽位，每层最多 20 个条目（含隐藏缓存和加载中），超限在入栈/加载前拒绝。Canvas 和特效局部深度限制在窗口的 0–99 范围，越界警告并限制，避免串层。
+- Widget 生命周期自动登记/注销 Canvas、GraphicRaycaster、UIEffectSortingOrder，重排通知递归到嵌套 Widget；保留局部偏移，不每帧扫描层级。
+- 增加 `IgnoreFullScreenOcclusion` 特性属性；HUD 默认不豁免，主动隐藏永远生效。补 `GetTopVisibleWindow` 查询；保留旧 GetTopWindow 栈查询语义。
+- 两个 `CloseAllWithOut` 重载共享关闭路径，重算保留窗口的深度和可见性。Raycaster 保留隐藏前的启用状态，纯重排不解除业务输入锁。
+- `SwitchSceneUI` 改为全屏 Loading，输入弹窗改为 Popup，Toast 保持 Tips，日志页保持 System；没有修改 Scene/Prefab 或另建导航框架。
+- 特效 Renderer/SortingGroup 同步 sortingLayer 和深度，子 Renderer 的剔除层随窗口显隐切换，Inspector 预览复用相同槽位限制和宽整数计算。
+
+### 使用方式
+
+```csharp
+// 资源地址只是示意，必须换成实际收集的 Prefab。
+[Window(UILayer.HUD, "BattleHudUI", IgnoreFullScreenOcclusion = true)]
+public sealed class BattleHudUI : UIWindow { }
+
+// 只查询可见、已准备且未销毁的窗口，不等于返回导航目标。
+string name = GameModule.UI.GetTopVisibleWindow(UILayer.Popup);
+```
+
+在运行期直接增删或移动原生节点、不经过 Widget API 时，调用所属窗口 `RefreshHierarchy()`。窗口 OnCreate 直接增加的组件会自动采集。原生组件移出窗口不会自动恢复排序/输入状态；不要用原生重挂载替代 Widget 所有权管理。
+
+### 注意事项
+
+- 自定义 int 层保留，但 5–7 已保留给新层。合法自定义完整槽位为 -16…-1（Bottom 以下）、8…15（System 以上）；超出有符号 16 位深度范围会拒绝。
+- 旧枚举 ID/构造函数/Show-Hide-Close API 不变，但内置窗口绝对深度改变，不应继续使用手写 `layer * LAYER_DEEP` 或数值比较判断顺序。
+- 局部 Canvas 初次登记按窗口或 Widget 父 Canvas 基准解释，已登记偏移保持不变；最终窗口内总偏移必须为 0–99。
+- 遮挡豁免不提高绘制深度，仍可能被上层不透明内容盖住；Popup 层不自动创建输入遮罩，继续编辑 Prefab 遮罩。
+- 完整使用契约随项目分发在 [UI层级与排序](../../UnityProject/repowiki/zh/content/UI系统/UI层级与排序.md)，不依赖上级仓库文档存在。
+- `Tools/UILayerTests` 直接链接生产 UI 源码并使用可控 Unity/调度替身；通过不代表原生渲染、EventSystem、资源卸载和 Editor Inspector 已运行验收。当前 Unity 2022.3.62f3 的真实 Editor 验证尚未取得。
+
+### 关键文件
+
+- `UnityProject/Assets/GameScripts/HotFix/GameLogic/Module/UIModule/WindowAttribute.cs`
+- `UnityProject/Assets/GameScripts/HotFix/GameLogic/Module/UIModule/{UIModule,UIWindow,UIWidget,UIBase}.cs`
+- `UnityProject/Assets/GameScripts/HotFix/GameLogic/Module/UIModule/Expansion/Utility/UIEffectSortingOrder.cs`
+- `UnityProject/Assets/Editor/UIModuleExpansion/Utility/UIEffectSortingOrderEditor.cs`
+- `UnityProject/Tools/UILayerTests/UILayerTests.csproj`
+
+### 相关记录
+
+- [层级评估、授权与验证](../../UnityProject/conversation-summaries/code-research/2026-12-06-ui-layer-extension-review.md)
+
 ## 相关记录
 
 - [DGame 可迁移功能评估与逐模块迁移指南](../../UnityProject/conversation-summaries/code-research/2026-08-26-dgame-migration-evaluation-research.md) — 第一梯队迁移评估、依赖分析、迁移结果

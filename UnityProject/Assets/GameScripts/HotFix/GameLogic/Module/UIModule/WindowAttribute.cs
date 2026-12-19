@@ -12,6 +12,48 @@ namespace GameLogic
         Top = 2,
         Tips = 3,
         System = 4,
+        // 保留旧 ID；实际绘制顺序由 UILayerUtility 决定，不按枚举值比较。
+        HUD = 5,
+        Popup = 6,
+        Loading = 7,
+    }
+
+    /// <summary>
+    /// 层 ID 与绘制顺序分离。自定义整数层按原整数顺序排列（5–7 已保留）。
+    /// </summary>
+    public static class UILayerUtility
+    {
+        public const int LayerDepth = 2000;
+        public const int WindowDepth = 100;
+        public const int MaxWindowsPerLayer = LayerDepth / WindowDepth;
+
+        public static int GetSortOrder(int layer)
+        {
+            switch ((UILayer)layer)
+            {
+                case UILayer.Bottom: return 0;
+                case UILayer.HUD: return 1;
+                case UILayer.UI: return 2;
+                case UILayer.Top: return 3;
+                case UILayer.Popup: return 4;
+                case UILayer.Tips: return 5;
+                case UILayer.Loading: return 6;
+                case UILayer.System: return 7;
+                default: return layer;
+            }
+        }
+
+        public static int GetWindowDepth(int layer, int index)
+        {
+            if (index < 0 || index >= MaxWindowsPerLayer)
+                throw new ArgumentOutOfRangeException(nameof(index), $"UI layer {layer} supports at most {MaxWindowsPerLayer} windows, including hidden/loading windows.");
+
+            long baseDepth = (long)GetSortOrder(layer) * LayerDepth;
+            if (baseDepth < short.MinValue || baseDepth + LayerDepth - 1 > short.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(layer), $"UI layer {layer} exceeds the Canvas sortingOrder range.");
+
+            return (int)baseDepth + index * WindowDepth;
+        }
     }
 
     /// <summary>
@@ -34,6 +76,9 @@ namespace GameLogic
         /// 全屏窗口标记。
         /// </summary>
         public readonly bool FullScreen;
+
+        /// <summary>不被更高的全屏窗口遮挡；主动 Hide 仍然生效。HUD 默认不豁免。</summary>
+        public bool IgnoreFullScreenOcclusion { get; set; }
 
         /// <summary>
         /// 是内部资源无需AB加载。

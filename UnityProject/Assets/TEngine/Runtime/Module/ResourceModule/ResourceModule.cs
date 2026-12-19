@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
@@ -181,9 +182,8 @@ namespace TEngine
             bool manifestEncrypted = GetManifestEncrypted(packageName);
 
             // 桌面多开：实例标识非空时，沙盒缓存与内置解包可写数据隔离到 instance-{InstanceId}/{packageName}。
-            string isolatedRoot = string.IsNullOrEmpty(InstanceId)
-                ? null
-                : $"{CacheRootHelper.GetDefaultCacheRoot()}/instance-{InstanceId}/{packageName}";
+            // App 版本线：缓存按版本线隔离到 appline-{版本}/{packageName}，避免覆盖安装残留的旧清单被新 exe 读到。
+            string isolatedRoot = BuildIsolatedRoot(packageName);
 
             // 单机运行模式
             if (playMode == EPlayMode.OfflinePlayMode)
@@ -264,6 +264,53 @@ namespace TEngine
             }
 
             return initializationOperation;
+        }
+
+        /// <summary>
+        /// 构建沙盒隔离根目录：App 版本线 + 桌面多开实例标识。
+        /// 版本线隔离保证覆盖安装残留的旧清单不会被新 exe 读到；实例隔离用于多开。
+        /// </summary>
+        private string BuildIsolatedRoot(string packageName)
+        {
+            var segments = new List<string>(2);
+            var appVersionLine = Settings.UpdateSetting != null ? Settings.UpdateSetting.GetAppVersionLine() : string.Empty;
+            if (!string.IsNullOrEmpty(appVersionLine))
+            {
+                segments.Add($"appline-{SanitizePathSegment(appVersionLine)}");
+            }
+
+            if (!string.IsNullOrEmpty(InstanceId))
+            {
+                segments.Add($"instance-{SanitizePathSegment(InstanceId)}");
+            }
+
+            if (segments.Count == 0)
+            {
+                return null;
+            }
+
+            segments.Add(packageName);
+            return $"{CacheRootHelper.GetDefaultCacheRoot()}/{string.Join("/", segments)}";
+        }
+
+        /// <summary>
+        /// 清理版本线目录名中的非法路径字符。
+        /// </summary>
+        private static string SanitizePathSegment(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            var invalid = Path.GetInvalidFileNameChars();
+            var builder = new System.Text.StringBuilder(value.Length);
+            foreach (var ch in value)
+            {
+                builder.Append(Array.IndexOf(invalid, ch) >= 0 ? '_' : ch);
+            }
+
+            return builder.ToString();
         }
 
         private FileSystemParameters CreateBuiltinFileSystemParameters(IBundleDecryptor decryptor, IBundleDecryptor archiveDecryptor, bool manifestEncrypted, string isolatedRoot)
@@ -459,6 +506,82 @@ namespace TEngine
         /// <param name="customPackageName">指定资源包的名称。不传使用默认资源包</param>
         public void ClearAllBundleFiles(string customPackageName = "")
             => ClearCacheFilesAsync(ClearCacheMethods.ClearAllBundleFiles, customPackageName);
+
+        public void ClearPackageVersionRecords()
+        {
+            var updateSetting = Settings.UpdateSetting;
+            if (updateSetting == null)
+            {
+                return;
+            }
+
+            foreach (var runtimePackage in updateSetting.GetEnabledRuntimePackages())
+            {
+                if (!runtimePackage.SaveVersion || string.IsNullOrEmpty(runtimePackage.VersionKey))
+                {
+                    continue;
+                }
+
+                // 只删键值，不删键定义：DownloadOver 阶段会按当前版本线重新写入。
+                Utility.PlayerPrefs.DeleteKey(runtimePackage.VersionKey);
+            }
+        }
+
+        /// <summary>
+        /// 清理其他 App 版本线残留的沙盒缓存目录（appline-{旧版本}）。
+        /// </summary>
+        /// <remarks>YooAsset 的包级缓存清理只作用于当前包自己的沙盒根，旧版本线目录不属于任何已初始化的包，
+        /// 只有按目录名整棵删除才能真正释放。多开实例（instance-{id}）位于 appline 目录内部，随旧版本线一并清除。</remarks>
+        public int ClearOtherAppVersionLineCaches()
+        {
+            var appVersionLine = Settings.UpdateSetting != null ? Settings.UpdateSetting.GetAppVersionLine() : string.Empty;
+            return ClearAppVersionLineDirectories(CacheRootHelper.GetDefaultCacheRoot(), appVersionLine);
+        }
+
+        /// <summary>
+        /// 版本线目录清理核心：删除 cacheRoot 下所有不匹配当前版本线的 appline-* 目录。
+        /// <para>拆出静态方法是为了用任意临时目录验证行为，不触碰真实缓存。</para>
+        /// </summary>
+        /// <param name="cacheRoot">缓存根目录。</param>
+        /// <param name="currentAppVersionLine">当前 App 版本线（未清洗的原始版本号）。</param>
+        /// <returns>成功删除的目录数。</returns>
+        internal static int ClearAppVersionLineDirectories(string cacheRoot, string currentAppVersionLine)
+        {
+            if (string.IsNullOrEmpty(cacheRoot) || string.IsNullOrEmpty(currentAppVersionLine))
+            {
+                return 0;
+            }
+
+            var rootDir = new DirectoryInfo(cacheRoot);
+            if (!rootDir.Exists)
+            {
+                return 0;
+            }
+
+            var currentDirName = $"appline-{SanitizePathSegment(currentAppVersionLine)}";
+            var removedCount = 0;
+            foreach (var lineDir in rootDir.EnumerateDirectories("appline-*"))
+            {
+                if (string.Equals(lineDir.Name, currentDirName, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    lineDir.Delete(recursive: true);
+                    removedCount++;
+                    Log.Info($"已清理旧 App 版本线缓存目录：{lineDir.FullName}");
+                }
+                catch (Exception e)
+                {
+                    // 文件被占用等场景逐目录兜底：失败只记日志，不影响其余目录与启动流程。
+                    Log.Warning($"清理旧 App 版本线缓存目录失败：{lineDir.FullName}，原因：{e.Message}");
+                }
+            }
+
+            return removedCount;
+        }
 
         #region 资源回收
 

@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Sirenix.OdinInspector;
 using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
+using TEngine.Editor;
 using UnityEditor;
 using UnityEngine;
 using YooAsset;
@@ -16,7 +17,6 @@ namespace TEngine
     public class BuildPipelineWindow : OdinEditorWindow
     {
         private const string MenuPath = "Build/打包工具窗口";
-        private const string AllBuildPackagesDisplayName = "全部资源包";
         private const string DefaultOutputRoot = "./Releases/Bundles/";
         private const string DefaultPublishRoot = "./Releases/Publish/";
         private const string LegacyOutputRoot = "./Builds/";
@@ -218,7 +218,8 @@ namespace TEngine
         [ReadOnly]
         [LabelText("输出规则")]
         [ShowIf(nameof(IsPublishCopyEnabled))]
-        private string PublishRuleText => $"{_publishRoot}/{PublishPlatformName}/{{资源包名}}";
+        [MultiLineProperty(2)]
+        private string PublishRuleText => $"发布根目录/项目名/平台/版本线/版本号/资源包名（与运行时远端 URL 同构）\n{ReleaseTools.GetPublishPackageDirectory(CreateConfig(), "{资源包名}", "{版本号}")}";
 
         [TabGroup("Pages", "发布与Player")]
         [BoxGroup("Pages/发布与Player/发布整理")]
@@ -484,16 +485,24 @@ namespace TEngine
             }
         }
 
-        // 安装包版本不可在此覆盖：固定取 UpdateSetting.Version（已同步到 ProjectSettings 的 Version），
-        // 构建时写入 setup.iss 的 MyAppVersion。改版本请改 UpdateSetting。
-        [TabGroup("Pages", "安装包配置")]
-        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        // 安装包版本唯一入口：写入 UpdateSetting.Version，并同步 PlayerSettings.bundleVersion（ProjectSettings 的 Version）。
+        // 构建时 setup.iss 的 MyAppVersion 取自同一值，保证「UpdateSetting / ProjectSettings / 安装包」三者一致。
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
+        [LabelText("安装包版本")]
+        [Tooltip("完整版本号（如 1.2.5）。写入 UpdateSetting.Version 并同步到 ProjectSettings 的 Version（PlayerSettings.bundleVersion）；构建时作为 setup.iss 的 MyAppVersion，同时作为清单文件的 App 版本线。")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnAppVersionChanged))]
+        [SerializeField]
+        private string _appVersion = string.Empty;
+
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
         [ShowInInspector]
         [ReadOnly]
-        [LabelText("安装包版本")]
-        [Tooltip("固定取 UpdateSetting 的 Version（同步自 ProjectSettings 的 Version），构建时写入 setup.iss 的 MyAppVersion；要改版本请改 UpdateSetting")]
-        [ShowIf(nameof(IsInstallerEnabled))]
-        private string InstallerVersionText => InnoSetupBuilder.ResolveInstallerVersion(_cachedUpdateSetting);
+        [LabelText("ProjectSettings 版本")]
+        [Tooltip("ProjectSettings 当前 Version（PlayerSettings.bundleVersion），用于确认与上方是否一致")]
+        private string ProjectSettingsVersionText => PlayerSettings.bundleVersion;
 
         /// <summary>「从脚本提取」的读取来源。</summary>
         private enum IssExtractSource
@@ -743,6 +752,8 @@ namespace TEngine
             try
             {
                 InnoSetupBuilder.RegenerateGeneratedIss(CreateInstallerIssConfig());
+                // 重新生成会带回模板里的 OutputDir=setup，这里同步成当前配置的输出目录，保证预览与构建一致
+                InnoSetupBuilder.SyncIssOutputDir(InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig()));
                 Debug.Log($"[InnoSetup] 已从模板重新生成：{InnoSetupBuilder.GeneratedIssPath}");
                 Repaint();
             }
@@ -753,6 +764,28 @@ namespace TEngine
         }
 
         [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/安装包输出目录")]
+        [LabelText("输出根目录")]
+        [Tooltip("安装包最终产物根目录；相对路径基于工程根，也可填绝对路径。留空回退历史默认 Releases/Windows/setup。")]
+        [InlineButton(nameof(ChooseInstallerOutputRoot), "浏览")]
+        [InlineButton(nameof(ResetInstallerOutputRoot), "默认值")]
+        [InlineButton(nameof(OpenInstallerOutputRoot), "打开")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _installerOutputRoot = BuildConfig.DefaultInstallerOutputRoot;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/安装包输出目录")]
+        [LabelText("按平台分子目录")]
+        [Tooltip("开启后在输出根目录下再分 Windows / Linux 平台文件夹，避免同机多平台安装包互相覆盖。")]
+        [ToggleLeft]
+        [ShowIf(nameof(IsInstallerOutputRootCustomized))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private bool _installerPlatformSubfolder = true;
+
+        [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/ISCC 编译")]
         [ShowInInspector]
         [ReadOnly]
@@ -760,7 +793,7 @@ namespace TEngine
         [MultiLineProperty(2)]
         [ShowIf(nameof(IsInstallerEnabled))]
         private string InstallerOutputPreview =>
-            $"主程序产物：{InnoSetupBuilder.PlayerBuildDir}\n安装包输出：{InnoSetupBuilder.InstallerOutputDir}";
+            $"主程序产物：{InnoSetupBuilder.PlayerBuildDir}\n安装包输出：{InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig())}";
 
         [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/ISCC 编译")]
@@ -1532,21 +1565,14 @@ namespace TEngine
         private List<FlowStepView> _flowSteps = new List<FlowStepView>();
 
         [PropertySpace(8)]
-        [TitleGroup("构建")]
-        [LabelText("构建资源包")]
-        [ValueDropdown(nameof(GetBuildPackageSelectionOptions))]
-        [OnValueChanged(nameof(OnBuildPackageSelectionChanged))]
-        [SerializeField]
-        private string _selectedBuildPackageName = AllBuildPackagesDisplayName;
-
-        [TitleGroup("构建")]
+        [TitleGroup("构建", order: 10)]
         [ButtonGroup("构建/MainBuild")]
         [Button("构建 AssetBundle", ButtonSizes.Large)]
         [GUIColor(0.45f, 0.75f, 1f)]
         private void BuildAssetBundleButton()
         {
             SaveSettings();
-            ExecuteBuild(false, GetSelectedBuildPackageName());
+            ExecuteBuild(false, null);
         }
 
         [ButtonGroup("构建/MainBuild")]
@@ -1556,7 +1582,7 @@ namespace TEngine
         {
             _buildPlayer = true;
             SaveSettings();
-            ExecuteBuild(true, GetSelectedBuildPackageName());
+            ExecuteBuild(true, null);
         }
 
         // 安装包构建已与 Player 解耦,这里单独触发;仅 Windows 且勾选「构建安装包」时可用
@@ -1578,7 +1604,7 @@ namespace TEngine
                 return;
             }
             // MainBuild 区的一键构建安装包:AssetBundle + Player + InnoSetup 安装包 一条龙
-            ExecuteBuild(true, GetSelectedBuildPackageName());
+            ExecuteBuild(true, null);
             if (_lastBuildFailed)
             {
                 AddLog("[中断] 前置构建失败,已跳过安装包构建。请修复后重试。");
@@ -1588,7 +1614,7 @@ namespace TEngine
             ExecuteInstallerBuild(clearLogs: false);
         }
 
-        [TitleGroup("构建")]
+        [TitleGroup("构建", order: 10)]
         [ButtonGroup("构建/SubActions")]
         [Button("仅构建 Player", ButtonSizes.Large)]
         private void BuildPlayerButton()
@@ -1607,7 +1633,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("打开目录")]
+        [TitleGroup("打开目录", order: 20)]
         [ButtonGroup("打开目录/Dirs")]
         [Button("打开AB输出目录", ButtonSizes.Large)]
         private void OpenOutputRootButton()
@@ -1632,7 +1658,40 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("热更 DLL", "日常热更只需此项")]
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [LabelText("目标包")]
+        [ValueDropdown(nameof(GetRepairPackageOptions))]
+        [OnValueChanged(nameof(OnRepairPackageChanged))]
+        [SerializeField]
+        private string _repairPackageName = string.Empty;
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [LabelText("修复版本")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnRepairPackageChanged))]
+        [SerializeField]
+        private string _repairPackageVersion = string.Empty;
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [ShowInInspector]
+        [ReadOnly]
+        [ShowIf(nameof(CanShowRepairInfo))]
+        [MultiLineProperty(2)]
+        [LabelText("将输出到")]
+        private string RepairPublishPreviewText => GetRepairPublishPreview();
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [Button("打修复包（构建并整理）", ButtonSizes.Large)]
+        [GUIColor(0.45f, 0.75f, 1f)]
+        [EnableIf(nameof(CanBuildRepairPackage))]
+        [Tooltip("只构建并发布整理选中的这一个资源包，不构建 CodePackage，不构建 Player；不会修改其它资源包的版本号。")]
+        private void BuildRepairPackageButton()
+        {
+            ExecuteBuild(false, _repairPackageName, _repairPackageVersion);
+        }
+
+        [PropertySpace(8)]
+        [TitleGroup("热更 DLL", "日常热更只需此项", order: 40)]
         [ButtonGroup("热更 DLL/Actions")]
         [Button("编译并拷贝热更DLL", ButtonSizes.Large)]
         [Tooltip("编译热更程序集并拷贝到热更资源目录；随后自动同步 AOT 元数据清单并拷贝 AOT/热更 DLL 的 .bytes")]
@@ -1642,7 +1701,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("AOT", "AOT 产物维护；GenerateAll 已含本区①②，出包请用下方 GenerateAll")]
+        [TitleGroup("AOT", "AOT 产物维护；GenerateAll 已含本区①②，出包请用下方 GenerateAll", order: 50)]
         [ButtonGroup("AOT/生成")]
         [Button("① 生成 AOT DLL", ButtonSizes.Large)]
         [Tooltip("= GenerateAll 的第4步。HybridCLR/Generate/StrippedAotDlls：仅首包构建/重建主包时使用；会以 buildScriptsOnly 跑一次 Player 构建，且会【覆盖】AssembliesPostIl2CppStrip 下已冻结的 AOT dll。单独点它不含 Il2CppDef/MethodBridge，不能替代出包前的 GenerateAll。")]
@@ -1676,7 +1735,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("出包前生成", "构建 Player 前必须；已含 AOT 区①②，另含 Il2CppDef/MethodBridge")]
+        [TitleGroup("出包前生成", "构建 Player 前必须；已含 AOT 区①②，另含 Il2CppDef/MethodBridge", order: 60)]
         [ButtonGroup("出包前生成/Actions")]
         [Button("GenerateAll", ButtonSizes.Large)]
         [Tooltip("官方『一键执行打包前必须的生成操作』：编译热更 DLL → Il2CppDef → LinkXml → 生成 AOT DLL → MethodBridge → 生成 AOT 列表（Obfuz 开启时走混淆链路）。已完整包含 AOT 区的 ①②，出包时只需点它即可。AOT 侧代码 / link.xml / HybridCLR 版本 / development 开关变化后也需重跑。")]
@@ -1686,7 +1745,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("设置")]
+        [TitleGroup("设置", order: 70)]
         [ButtonGroup("设置/Actions")]
         [Button("刷新设置", ButtonSizes.Large)]
         private void RefreshSettingsButton()
@@ -1705,7 +1764,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [FoldoutGroup("构建日志", Expanded = false)]
+        [FoldoutGroup("构建日志", Expanded = false, Order = 80)]
         [HorizontalGroup("构建日志/Actions")]
         [Button("清空日志", ButtonSizes.Small)]
         [PropertyOrder(100)]
@@ -1715,7 +1774,7 @@ namespace TEngine
             _buildLogs.Clear();
         }
 
-        [FoldoutGroup("构建日志", Expanded = false)]
+        [FoldoutGroup("构建日志", Expanded = false, Order = 80)]
         [ShowInInspector]
         [ReadOnly]
         [HideLabel]
@@ -1779,17 +1838,48 @@ namespace TEngine
 
         #region 构建执行
 
-        private void ExecuteBuild(bool buildPlayer, string packageName = null)
+        private void ExecuteBuild(bool buildPlayer, string packageName = null, string repairPackageVersion = null)
         {
+            var isRepair = !string.IsNullOrWhiteSpace(packageName);
+            var repairVersion = repairPackageVersion?.Trim();
+            if (isRepair && string.IsNullOrWhiteSpace(repairVersion))
+            {
+                AddLog("[中断] 未填写修复版本。");
+                return;
+            }
+
             var config = CreateConfig();
             _buildLogs.Clear();
-            AddLog("========== 开始构建 ==========");
+            AddLog(isRepair ? "========== 开始打修复包 ==========" : "========== 开始构建 ==========");
             AddLog($"平台: {config.BuildTarget} | 默认管线: {config.BuildPipeline} | 最小包: {config.MinimalPackage}");
-            AddLog(string.IsNullOrWhiteSpace(packageName)
-                ? $"资源包: {_cachedPackageSummary}"
-                : $"资源包: {packageName}");
+            AddLog(isRepair
+                ? $"资源包: {packageName} | 修复版本: {repairVersion}"
+                : $"资源包: {_cachedPackageSummary}");
 
-            if (string.IsNullOrWhiteSpace(config.PackageVersion))
+            if (isRepair)
+            {
+                // 单包修复只覆盖这一个包的版本号，不回写页面/设置的全局版本号和其它包版本。
+                config.PackageVersion = repairVersion;
+                config.PackageVersionMode = PackageVersionMode.PerPackage;
+                config.PackageVersionMap = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [packageName] = repairVersion,
+                };
+                // 修复包不跟随构建热更 DLL：只构建这一个包，不触发 CodePackage 的 DLL 编译。
+                config.BuildHotFixDll = false;
+                config.BuildPlayer = false;
+                config.MinimalPackage = false;
+                if (!config.EnablePublishCopy)
+                {
+                    AddLog("[提示] 未启用发布整理，修复包只构建不整理。");
+                }
+            }
+
+            // 构建前强制同步一次安装包版本：UpdateSetting / ProjectSettings / setup.iss / 清单版本线 共用一个值
+            ApplyAppVersion(_appVersion, log: false);
+            AddLog($"安装包版本: {_cachedUpdateSetting?.GetVersion() ?? PlayerSettings.bundleVersion}");
+
+            if (!isRepair && string.IsNullOrWhiteSpace(config.PackageVersion))
             {
                 _packageVersion = BuildConfig.GetDefaultPackageVersion();
                 config.PackageVersion = _packageVersion;
@@ -1797,7 +1887,7 @@ namespace TEngine
                 AddLog($"版本号为空，自动生成: {config.PackageVersion}");
             }
 
-            if (config.PackageVersionMode == PackageVersionMode.PerPackage)
+            if (!isRepair && config.PackageVersionMode == PackageVersionMode.PerPackage)
             {
                 SyncPerPackageVersionList();
                 AutoGeneratePerPackageVersions();
@@ -1830,7 +1920,7 @@ namespace TEngine
                 }
 
                 _lastBuildFailed = false;
-                AddLog("========== 构建完成 ==========");
+                AddLog(isRepair ? "========== 修复包完成 ==========" : "========== 构建完成 ==========");
             }
             catch (Exception e)
             {
@@ -2082,8 +2172,8 @@ namespace TEngine
 
                 AddLog("========== 编译 InnoSetup 安装包 ==========");
                 AddLog($"安装包版本: {InnoSetupBuilder.ResolveInstallerVersion()}");
-                InnoSetupBuilder.BuildInstaller(issConfig, config.IsccPath);
-                AddLog($"安装包输出: {InnoSetupBuilder.InstallerOutputDir}");
+                InnoSetupBuilder.BuildInstaller(issConfig, config.IsccPath, null, config);
+                AddLog($"安装包输出: {InnoSetupBuilder.ResolveInstallerOutputDir(config)}");
                 AddLog("========== 安装包构建完成 ==========");
             }
             catch (Exception e)
@@ -2169,6 +2259,7 @@ namespace TEngine
 
             ReloadRuntimePackageViews();
             RefreshCachedTexts();
+            SyncAppVersionOnLoad();
             _isLoadingSettings = false;
         }
 
@@ -2215,6 +2306,8 @@ namespace TEngine
             _installerPublisher = setting.InstallerPublisher;
             _installerPassword = setting.InstallerPassword;
             _installerWatermark = setting.InstallerWatermark;
+            _installerOutputRoot = setting.InstallerOutputRoot ?? string.Empty;
+            _installerPlatformSubfolder = setting.InstallerPlatformSubfolder;
 
             _debkitAppTitle = setting.DebkitAppTitle;
             _debkitWslDistro = setting.DebkitWslDistro;
@@ -2448,6 +2541,8 @@ namespace TEngine
             _setting.InstallerPublisher = _installerPublisher;
             _setting.InstallerPassword = _installerPassword;
             _setting.InstallerWatermark = _installerWatermark;
+            _setting.InstallerOutputRoot = _installerOutputRoot;
+            _setting.InstallerPlatformSubfolder = _installerPlatformSubfolder;
             _setting.InstallerIssScript = _installerIssScript;
 
             _setting.DebkitAppTitle = _debkitAppTitle;
@@ -2500,6 +2595,78 @@ namespace TEngine
             RefreshCachedTexts();
             Repaint();
         }
+
+        #region 安装包版本同步
+
+        /// <summary>
+        /// 用户在「高级/版本号」改安装包版本：写入 UpdateSetting.Version，并同步到 PlayerSettings.bundleVersion。
+        /// </summary>
+        private void OnAppVersionChanged()
+        {
+            if (_isLoadingSettings)
+            {
+                return;
+            }
+
+            ApplyAppVersion(_appVersion);
+            OnSettingsChanged();
+        }
+
+        /// <summary>
+        /// 把版本号写入 UpdateSetting 并同步 ProjectSettings。这是安装包版本的唯一写入口。
+        /// </summary>
+        /// <param name="version">完整版本号；为空时回落 UpdateSetting 默认版本。</param>
+        /// <param name="log">是否输出切换日志。</param>
+        private void ApplyAppVersion(string version, bool log = true)
+        {
+            var updateSetting = _cachedUpdateSetting ?? LoadUpdateSettingCached();
+            if (updateSetting == null)
+            {
+                return;
+            }
+
+            string before = updateSetting.GetVersion();
+            string normalized = updateSetting.SetVersion(version);
+            _appVersion = normalized;
+
+            // 复用 UpdateSetting 的统一同步入口，保证 UpdateSetting / ProjectSettings 一致
+            UpdateSettingEditor.SyncProjectInfoToPlayerSettings(updateSetting);
+
+            EditorUtility.SetDirty(updateSetting);
+            AssetDatabase.SaveAssets();
+
+            if (log && !string.Equals(before, normalized, StringComparison.Ordinal))
+            {
+                AddLog($"安装包版本：{before} → {normalized}（已同步 UpdateSetting 与 ProjectSettings）");
+            }
+        }
+
+        /// <summary>
+        /// 打开窗口/加载设置时对齐三处版本：以 UpdateSetting.Version 为权威源。
+        /// 若 ProjectSettings 被绕过工具直接改过，则回写 UpdateSetting，保证后续构建读到的是一致的值。
+        /// </summary>
+        private void SyncAppVersionOnLoad()
+        {
+            var updateSetting = _cachedUpdateSetting;
+            if (updateSetting == null)
+            {
+                _appVersion = PlayerSettings.bundleVersion ?? string.Empty;
+                return;
+            }
+
+            string settingVersion = updateSetting.GetVersion();
+            string playerVersion = PlayerSettings.bundleVersion ?? string.Empty;
+
+            if (!string.Equals(settingVersion, playerVersion, StringComparison.Ordinal))
+            {
+                Debug.LogWarning($"[BuildPipeline] 版本不一致：UpdateSetting={settingVersion}，ProjectSettings={playerVersion}。以 UpdateSetting 为准并回写 ProjectSettings。");
+            }
+
+            // 权威源是 UpdateSetting：一致性修复统一走 ApplyAppVersion（内置 no-op 判断）
+            ApplyAppVersion(settingVersion, log: false);
+        }
+
+        #endregion
 
         private void OnBuildTargetChanged()
         {
@@ -2750,7 +2917,7 @@ namespace TEngine
             _cachedToolbarStatus =
                 $"平台: {_buildTarget}  |  版本: {GetPreviewVersionText()}  |  资源包: {_cachedPackageSummary}";
             _cachedPublishPackagePreviewText = string.Join("\n", GetCurrentPackageNames().Select(packageName =>
-                $"{_publishRoot}/{PublishPlatformName}/{packageName}"));
+                ReleaseTools.GetPublishPackageDirectory(config, packageName, GetPreviewPackageVersion(config, packageName))));
 
             RebuildFlowSteps(config);
         }
@@ -2775,7 +2942,7 @@ namespace TEngine
 
             AddFlowStep(config.EnablePublishCopy,
                 "发布整理",
-                $"拷贝到 {config.PublishRoot}/{ReleaseTools.GetRemotePlatformName(config.BuildTarget)}/{{资源包名}}",
+                $"拷贝到 {ReleaseTools.GetPublishPackageDirectory(config, "{资源包名}", "{版本号}")}",
                 "发布整理未启用，跳过");
 
             AddFlowStep(config.MinimalPackage,
@@ -2827,12 +2994,26 @@ namespace TEngine
                 : _packageVersion;
         }
 
+        /// <summary>发布目录预览用的包版本号：PerPackage 取各包版本，Unified 取统一版本。</summary>
+        private string GetPreviewPackageVersion(BuildConfig config, string packageName)
+        {
+            if (config.PackageVersionMode == PackageVersionMode.PerPackage && _perPackageVersions != null)
+            {
+                foreach (var entry in _perPackageVersions)
+                {
+                    if (string.Equals(entry.PackageName, packageName, StringComparison.Ordinal))
+                    {
+                        return string.IsNullOrWhiteSpace(entry.Version) ? "(自动生成)" : entry.Version;
+                    }
+                }
+            }
+
+            return string.IsNullOrWhiteSpace(config.PackageVersion) ? "(自动生成)" : config.PackageVersion;
+        }
+
         private string GetPreviewBuildPackageText()
         {
-            var packageName = GetSelectedBuildPackageName();
-            return string.IsNullOrWhiteSpace(packageName)
-                ? _cachedPackageSummary
-                : packageName;
+            return _cachedPackageSummary;
         }
 
         #endregion
@@ -2912,6 +3093,8 @@ namespace TEngine
                 InstallerPublisher = _installerPublisher,
                 InstallerPassword = _installerPassword,
                 InstallerWatermark = _installerWatermark,
+                InstallerOutputRoot = _installerOutputRoot,
+                InstallerPlatformSubfolder = _installerPlatformSubfolder,
                 DebkitAppTitle = _debkitAppTitle,
                 DebkitWslDistro = _debkitWslDistro,
                 DebkitPackageName = _debkitPackageName,
@@ -3022,12 +3205,6 @@ namespace TEngine
 
         private bool SelectedBuildIncludesAssemblyPackage()
         {
-            var selectedPackageName = GetSelectedBuildPackageName();
-            if (!string.IsNullOrWhiteSpace(selectedPackageName))
-            {
-                return IsAssemblyPackage(selectedPackageName);
-            }
-
             return GetCurrentPackageNames().Any(IsAssemblyPackage);
         }
 
@@ -3044,38 +3221,64 @@ namespace TEngine
                 : "CodePackage";
         }
 
-        private string GetSelectedBuildPackageName()
+        private string[] GetRepairPackageOptions()
         {
-            if (string.Equals(_selectedBuildPackageName, AllBuildPackagesDisplayName, StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            if (GetCurrentPackageNames().Contains(_selectedBuildPackageName, StringComparer.Ordinal))
-            {
-                return _selectedBuildPackageName;
-            }
-
-            _selectedBuildPackageName = AllBuildPackagesDisplayName;
-            return null;
+            return GetCurrentPackageNames().ToArray();
         }
 
-        private string[] GetBuildPackageSelectionOptions()
+        private void OnRepairPackageChanged()
         {
-            var options = new List<string> { AllBuildPackagesDisplayName };
-            options.AddRange(GetCurrentPackageNames());
-            return options.ToArray();
-        }
-
-        private void OnBuildPackageSelectionChanged()
-        {
-            if (!GetBuildPackageSelectionOptions().Contains(_selectedBuildPackageName))
+            if (string.IsNullOrWhiteSpace(_repairPackageName) || !GetCurrentPackageNames().Contains(_repairPackageName, StringComparer.Ordinal))
             {
-                _selectedBuildPackageName = AllBuildPackagesDisplayName;
+                _repairPackageName = GetCurrentPackageNames().FirstOrDefault() ?? string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(_repairPackageVersion))
+            {
+                _repairPackageVersion = GetLatestBuiltVersion(_repairPackageName);
             }
 
             RefreshCachedTexts();
             Repaint();
+        }
+
+        /// <summary>该包在构建输出目录里最近的一个版本目录名；没有构建产物时回退到页面当前版本号。</summary>
+        private string GetLatestBuiltVersion(string packageName)
+        {
+            if (string.IsNullOrWhiteSpace(packageName))
+            {
+                return string.Empty;
+            }
+
+            var packageRoot = Path.Combine(ReleaseTools.GetBuildPlatformOutputRoot(CreateConfig()), packageName);
+            if (Directory.Exists(packageRoot))
+            {
+                var latest = Directory.GetDirectories(packageRoot)
+                    .Select(Path.GetFileName)
+                    .Where(x => !string.IsNullOrWhiteSpace(x) && !string.Equals(x, "OutputCache", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(x => x, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(latest))
+                {
+                    return latest;
+                }
+            }
+
+            return _packageVersion;
+        }
+
+        private bool CanShowRepairInfo => !string.IsNullOrWhiteSpace(_repairPackageName) && !string.IsNullOrWhiteSpace(_repairPackageVersion);
+
+        private bool CanBuildRepairPackage => CanShowRepairInfo;
+
+        private string GetRepairPublishPreview()
+        {
+            var config = CreateConfig();
+            config.PackageVersion = _repairPackageVersion;
+            config.PackageVersionMode = PackageVersionMode.PerPackage;
+            var publishDir = ReleaseTools.GetPublishPackageDirectory(config, _repairPackageName, _repairPackageVersion);
+            var buildDir = Path.Combine(ReleaseTools.GetBuildPlatformOutputRoot(config), _repairPackageName, _repairPackageVersion);
+            return $"构建: {buildDir}\n发布: {publishDir}";
         }
 
         #endregion
@@ -3114,6 +3317,43 @@ namespace TEngine
         private void OpenPublishRoot()
         {
             EditorUtility.RevealInFinder(ReleaseTools.GetPublishOutputRoot(CreateConfig()));
+        }
+
+        /// <summary>是否自定义了安装包输出根目录（未自定义时不显示平台子目录开关）。</summary>
+        private bool IsInstallerOutputRootCustomized => !string.IsNullOrWhiteSpace(_installerOutputRoot);
+
+        private void ChooseInstallerOutputRoot()
+        {
+            var start = string.IsNullOrWhiteSpace(_installerOutputRoot)
+                ? ToAbsolutePath(BuildConfig.DefaultInstallerOutputRoot)
+                : ToAbsolutePath(_installerOutputRoot);
+            var selected = EditorUtility.OpenFolderPanel("选择安装包输出根目录", start, string.Empty);
+            if (string.IsNullOrEmpty(selected))
+            {
+                return;
+            }
+
+            _installerOutputRoot = ToProjectRelativePath(selected);
+            OnSettingsChanged();
+        }
+
+        private void ResetInstallerOutputRoot()
+        {
+            _installerOutputRoot = BuildConfig.DefaultInstallerOutputRoot;
+            _installerPlatformSubfolder = true;
+            OnSettingsChanged();
+        }
+
+        private void OpenInstallerOutputRoot()
+        {
+            var dir = InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig());
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            {
+                Debug.LogWarning($"[BuildPipeline] 安装包输出目录不存在：{dir}");
+                return;
+            }
+
+            EditorUtility.RevealInFinder(dir);
         }
 
         private void OpenPlayerOutputPath()
@@ -3471,6 +3711,14 @@ namespace TEngine
             if (_packageVersionMode == PackageVersionMode.PerPackage)
             {
                 SyncPerPackageVersionList();
+                // 切换为独立模式时，把统一版本号同步到所有包，避免沿用各包之前残留的独立版本号
+                if (!string.IsNullOrWhiteSpace(_packageVersion))
+                {
+                    foreach (var entry in _perPackageVersions)
+                    {
+                        entry.Version = _packageVersion;
+                    }
+                }
             }
 
             OnSettingsChanged();

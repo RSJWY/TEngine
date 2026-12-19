@@ -1,5 +1,27 @@
 # 代码研究索引
 
+## 2026-12-06
+- [UI 框架层级扩充评估](./2026-12-06-ui-layer-extension-review.md)
+  - 关键词：UILayer、UIModule、UIWindow、UIWidget、HUD、Popup、Loading、FullScreen、GetTopVisibleWindow、UIEffectSortingOrder
+  - 结论：已扩八层并补排序显隐，29项逻辑回归通过，Unity待验。
+
+## 2026-12-05
+- [热更程序集清单与依赖顺序研究](./2026-12-05-hot-update-assembly-manifest-load-order-research.md)
+  - 关键词：HotUpdateAssemblyManifest、CompilationPipeline、assemblyReferences、拓扑排序、GameProto、GameLogic、ProcedureLoadAssembly、CodePackage、PDB
+  - 结论：已接入依赖优先清单同步与运行时加载，Player 验证待做。
+- [AudioModule 升级实现审核与修正](./2026-12-05-audiomodule-upgrade-review.md)
+  - 关键词：AudioModule、AudioClipCache、AudioPlaybackScope、AudioLimitRegistry、取消、交付重入、空间同步、暂停叠加、Editor试听、逻辑回归
+  - 结论：已修正生命周期与工具边界，完整构建及22项回归通过，Unity待验。
+- [AudioModule 修复后实现边界复核](./2026-12-05-audiomodule-implementation-followup.md)
+  - 关键词：AudioModule、AudioClipCache、Pending、CancellationToken、PreloadAsync、租约交付、回调重入、UI去重、PlayAt、PlayFollow、TargetLost
+  - 结论：先闭合取消与资源边界，方案已补定点和跟随播放，尚未实施。
+- [AudioModule 当前设计复核](./2026-12-05-audiomodule-design-verification.md)
+  - 关键词：AudioModule、AudioCategory、AudioAgent、Loading、Stop、AudioClipPool、资源租约、播放句柄、静音、异步加载
+  - 结论：分层可保留，需先闭合请求状态、资源所有权与静音语义。
+- [AudioModule 设计评审](./2026-12-05-audiomodule-design-review.md)
+  - 关键词：AudioModule、AudioCategory、AudioAgent、AudioData、AudioClipPool、AudioGroupConfig、AudioMixer、三层增益、通道抢占、fadeout、_pendingLoad、unityAudioDisabled、spatialBlend、AssetHandle、内存池、Pause失效、设置不落盘
+  - 结论：分层骨架合理，但有 5 个 P0 级缺陷（AddAudio 后 Play 崩、Pause 失效、销毁不取消回调、共享句柄泄漏、淡出用逻辑时间）与 3 项缺失能力。
+
 ## 2026-11-22
 - [PurrNet 原始项目多人联机 Scenario 测试机制研究](./2026-11-22-purrnet-scenarios-multiplayer-testing-research.md)
   - 关键词：PurrNet、MPPM、ScenarioConfig、Bootstrap、ScenarioSequencer、ScenarioBarrier、RunSplit、Host/Client、DedicatedServer、多进程、JSON结果、NetTestRunner
@@ -9,11 +31,6 @@
 - [场景切换加载页与"等待场景准备完毕"机制研究](./2026-10-22-scene-switch-loading-ui-research.md)
   - 关键词：GameSceneModule、SwitchSceneUI、三段式进度状态机、suspendLoad挂起加载、UnSuspend激活、IsSceneLoadDone轮询等待、IGameSceneEvent、OnSceneLoadOver、OnSceneReady、PostActivateFrames、100%停留、加载页关闭时机、纯展示UI、超时兜底
   - 结论：并非只有广播事件；GameSceneModule 独占加载控制，关闭加载页前显式等待场景真实激活完成；同日落地阶段3初始化门闩（RegisterInitTask + Spawner LoadingWait 模式），加载页可等业务初始化资源。
-
-## 2026-10-18
-- [PurrNet × TEngine 场景加载协调研究（阶段四 4.2）](./2026-10-18-purrnet-scene-coordination-research.md)
-  - 关键词：ScenesModule、LoadYooAssetSceneAsync、仅服务器可加载卸载、allowSceneActivation、suspendLoad、UnSuspend、IsSceneLoadDone、GameSceneModule七阶段、RegisterInitTask、SwitchSceneUI、IGameSceneEvent、OnSceneReady、DynamicSceneSpawner、SceneHistory重放、SceneAction、purrnet-yooasset-v1、sceneModule访问器、NetworkSceneCoordinator、被动加载页
-  - 结论：服务器权威、客户端被动；DS/Host 走 PurrNet 加载，客户端只监听场景事件复用加载页展示，框架与包都不改。（2026-10-24 更正：GameSceneModule 已由三段式演进为七阶段 + RegisterInitTask 门闩）
 
 ## 2026-10-17
 - [BuildCLI 与 TEngine 打包工具对齐核查](./2026-10-17-buildcli-clibridge-alignment-check.md)
@@ -47,20 +64,6 @@
 - [UIEffect 与 UISoftMask 插件研究报告](./2026-09-24-uieffect-uisoftmask-research.md)
   - 关键词：Coffee.UIEffect、Coffee.UISoftMask、UIEffectBase、UIEffectContext、UIEffectTweener、UIEffectPreset、UIEffectReplica、MaterialRepository、GraphicProxy、TmpProxy、SoftMask、SoftMaskable、MaskingShape、AlphaHitTestTarget、SoftMask.cginc、SOFTMASKABLE keyword、shader_feature_local_fragment、ToneFilter、ColorFilter、SamplingFilter、TransitionFilter、ShadowMode、GradationMode、DetailFilter、EdgeMode、RenderTexture降采样、脏标记传播、MaskingMethod.Subtract、Hidden/UI/Default (UIEffect)、Hidden/UI/Default (SoftMaskable)、shader双向注册、ProjectSettings映射
   - 结论：UIEffect 通过材质级 shader 注入实现 8 大类视觉效果，UISoftMask 通过 RenderTexture 软遮罩替代原生 Mask 硬边 stencil，两者通过 shader 内嵌 SOFTMASKABLE 代码块和 ProjectSettings 双向 shader 映射实现协作。
-
-## 2026-09-04
-- [PurrNet 深度研究报告](./2026-09-04-purrnet-深度研究报告.md)（总报告，下有 01~03 三份分报告）
-  - 关键词：PurrNet、服务器权威、MIT免费、Mono.Cecil编译期织入、Instantiate即网络生成、无NetworkObject、组件级所有权、NetworkRules权限外置、Unsafe/ServerStrict、带宽基准胜FishNet/Mirror/NetCode、PurrDiction客户端预测、回滚+定点数、泛型/静态/awaitable RPC、TEngine集成建议
-  - 结论：PurrNet 是 MIT 免费服务器权威网络库，编译期织入零反射+权限外置配置+性能优异，设计兼取 Mirror 易用与 FishNet 性能。
-- [PurrNet 源码架构详细报告](./2026-09-04-purrnet-01-源码架构详细报告.md)
-  - 关键词：PurrNet.Runtime/Codegen/Editor三程序集、ILPostProcessor、Mono.Cecil 1.11.4、核心类与数据流、代码生成Codegen、序列化系统、RPC系统、SyncType系统、Authority/Ownership模型、Transports、487文件约95300行、v1.23.0-beta.24
-  - 结论：核心分 Runtime/Codegen/Editor 三 asmdef，Codegen 经 Mono.Cecil 编译期织入 RPC/序列化/模块注册，运行时热路径零反射。
-- [PurrNet 官方文档详细报告](./2026-09-04-purrnet-02-官方文档详细报告.md)
-  - 关键词：官方文档约90篇、NetLimiter实测基准、NetworkManager、NetworkRules权限、NetworkIdentity/Spawning、NetworkModules、Broadcast/Scene/Addressables、ColliderRollback延迟补偿、BitPacker、CodeStripping、BandwidthProfiler、Transports一览、PurrDiction、PlugNPlay组件、术语表中英对照
-  - 结论：系统梳理官方文档全貌——权限模型、RPC/SyncType 用法、延迟补偿与工具链，PurrDiction 预测框架为重点章节。
-- [PurrNet 免费生态包详细报告](./2026-09-04-purrnet-03-免费生态包详细报告.md)
-  - 关键词：PurrDiction客户端预测、PurrServices后端SDK、PurrNetEOSTransport、PurrConversion迁移工具、PurrLobby、CSP回滚重模拟、SoftFloat定点数、预测物理2D/3D、IL织入依赖、versionDefines特性门控、与核心版本深度绑定
-  - 结论：四个免费生态包源码级分析——PurrDiction 体量最大且与核心版本强绑定，EOS Transport/转换工具可用，生态全景免费为主。
 
 ## 2026-08-29
 - [UIRawImage 扩展可行性研究](./2026-08-29-uirawimage-expansion-feasibility-research.md)

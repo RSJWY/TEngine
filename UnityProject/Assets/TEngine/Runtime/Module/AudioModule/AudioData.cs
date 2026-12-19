@@ -1,66 +1,67 @@
-﻿using YooAsset;
+using UnityEngine;
 
 namespace TEngine
 {
     /// <summary>
-    /// 音频数据。
+    /// 音频数据：通道对缓存资源的一份播放租约。
     /// </summary>
-    public class AudioData : MemoryObject
+    /// <remarks>由内存池复用；回收到池时必须先释放租约，再归池。</remarks>
+    internal sealed class AudioData : MemoryObject
     {
-        /// <summary>
-        /// 资源句柄。
-        /// </summary>
-        public AssetHandle AssetHandle { private set; get; }
+        private AudioClipLease _lease;
 
         /// <summary>
-        /// 是否使用对象池。
+        /// 借用的音频资源。
         /// </summary>
-        public bool InPool { private set; get; } = false;
+        internal AudioClip Clip => _lease?.Clip;
 
+        /// <summary>
+        /// 资源地址。
+        /// </summary>
+        internal string Location => _lease?.Location;
+
+        /// <summary>
+        /// 该资源是否仍被缓存保留。
+        /// </summary>
+        internal bool InPool => _lease != null && _lease.IsRetained;
+
+        /// <inheritdoc/>
         public override void InitFromPool()
         {
+            _lease = null;
         }
 
-        /// <summary>
-        /// 回收到对象池。
-        /// </summary>
+        /// <inheritdoc/>
         public override void RecycleToPool()
         {
-            if (!InPool)
+            if (_lease != null)
             {
-                AssetHandle.Dispose();
+                _lease.Release();
+                _lease = null;
             }
-
-            InPool = false;
-            AssetHandle = null;
         }
 
         /// <summary>
         /// 生成音频数据。
         /// </summary>
-        /// <param name="assetHandle">资源操作句柄。</param>
-        /// <param name="inPool">是否使用对象池。</param>
-        /// <returns>音频数据。</returns>
-        internal static AudioData Alloc(AssetHandle assetHandle, bool inPool)
+        internal static AudioData Alloc(AudioClipLease lease)
         {
-            AudioData ret = MemoryPool.Acquire<AudioData>();
-            ret.AssetHandle = assetHandle;
-            ret.InPool = inPool;
-            ret.InitFromPool();
-            return ret;
+            AudioData audioData = MemoryPool.Alloc<AudioData>();
+            audioData._lease = lease;
+            return audioData;
         }
 
         /// <summary>
-        /// 回收音频数据。
+        /// 回收音频数据：先释放租约再归还内存池。
         /// </summary>
-        /// <param name="audioData"></param>
         internal static void DeAlloc(AudioData audioData)
         {
-            if (audioData != null)
+            if (audioData == null)
             {
-                MemoryPool.Release(audioData);
-                audioData.RecycleToPool();
+                return;
             }
+
+            MemoryPool.Dealloc(audioData);
         }
     }
 }

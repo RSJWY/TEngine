@@ -333,7 +333,7 @@ namespace GameLogic
             }
 
             int canvasOrder = settings.followCanvasOrder ? canvas.sortingOrder : 0;
-            int targetOrder = canvasOrder + settings.orderOffset;
+            long targetOrder = (long)canvasOrder + settings.orderOffset;
             var sortingGroups = effectSortingOrder.GetComponentsInChildren<SortingGroup>(true);
             var renderers = effectSortingOrder.GetComponentsInChildren<Renderer>(true);
             var cachedBaseOrder = GetCachedBaseOrder(effectSortingOrder);
@@ -341,27 +341,27 @@ namespace GameLogic
             switch (settings.applyTarget)
             {
                 case UIEffectSortingOrder.ApplyTarget.SortingGroup:
-                    AddSortingGroupEntries(entries, effectSortingOrder.transform, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                    AddSortingGroupEntries(entries, effectSortingOrder, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
                     break;
 
                 case UIEffectSortingOrder.ApplyTarget.Renderer:
-                    AddRendererEntries(entries, effectSortingOrder.transform, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                    AddRendererEntries(entries, effectSortingOrder, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
                     break;
 
                 case UIEffectSortingOrder.ApplyTarget.Both:
-                    AddSortingGroupEntries(entries, effectSortingOrder.transform, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
-                    AddRendererEntries(entries, effectSortingOrder.transform, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                    AddSortingGroupEntries(entries, effectSortingOrder, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                    AddRendererEntries(entries, effectSortingOrder, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
                     break;
 
                 case UIEffectSortingOrder.ApplyTarget.Auto:
                 default:
                     if (sortingGroups.Length > 0)
                     {
-                        AddSortingGroupEntries(entries, effectSortingOrder.transform, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                        AddSortingGroupEntries(entries, effectSortingOrder, sortingGroups, targetOrder, settings.keepChildOrder, cachedBaseOrder);
                     }
                     else
                     {
-                        AddRendererEntries(entries, effectSortingOrder.transform, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
+                        AddRendererEntries(entries, effectSortingOrder, renderers, targetOrder, settings.keepChildOrder, cachedBaseOrder);
                     }
                     break;
             }
@@ -369,27 +369,27 @@ namespace GameLogic
             return entries;
         }
 
-        private static void AddSortingGroupEntries(List<PreviewEntry> entries, Transform root, SortingGroup[] sortingGroups,
-            int targetOrder, bool keepChildOrder, IReadOnlyDictionary<Object, int> cachedBaseOrder)
+        private static void AddSortingGroupEntries(List<PreviewEntry> entries, UIEffectSortingOrder effect, SortingGroup[] sortingGroups,
+            long targetOrder, bool keepChildOrder, IReadOnlyDictionary<Object, int> cachedBaseOrder)
         {
             for (int i = 0; i < sortingGroups.Length; i++)
             {
                 var sortingGroup = sortingGroups[i];
                 int baseOrder = GetBaseOrder(sortingGroup, sortingGroup.sortingOrder, keepChildOrder, cachedBaseOrder, out var useCachedBaseOrder);
-                entries.Add(new PreviewEntry(sortingGroup.gameObject, GetTransformPath(sortingGroup.transform, root),
-                    "SortingGroup", sortingGroup.sortingOrder, targetOrder + baseOrder, baseOrder, keepChildOrder, useCachedBaseOrder));
+                entries.Add(new PreviewEntry(sortingGroup.gameObject, GetTransformPath(sortingGroup.transform, effect.transform),
+                    "SortingGroup", sortingGroup.sortingOrder, effect.GetEffectiveOrder(targetOrder + baseOrder), baseOrder, keepChildOrder, useCachedBaseOrder));
             }
         }
 
-        private static void AddRendererEntries(List<PreviewEntry> entries, Transform root, Renderer[] renderers,
-            int targetOrder, bool keepChildOrder, IReadOnlyDictionary<Object, int> cachedBaseOrder)
+        private static void AddRendererEntries(List<PreviewEntry> entries, UIEffectSortingOrder effect, Renderer[] renderers,
+            long targetOrder, bool keepChildOrder, IReadOnlyDictionary<Object, int> cachedBaseOrder)
         {
             for (int i = 0; i < renderers.Length; i++)
             {
                 var renderer = renderers[i];
                 int baseOrder = GetBaseOrder(renderer, renderer.sortingOrder, keepChildOrder, cachedBaseOrder, out var useCachedBaseOrder);
-                entries.Add(new PreviewEntry(renderer.gameObject, GetTransformPath(renderer.transform, root),
-                    renderer.GetType().Name, renderer.sortingOrder, targetOrder + baseOrder, baseOrder, keepChildOrder, useCachedBaseOrder));
+                entries.Add(new PreviewEntry(renderer.gameObject, GetTransformPath(renderer.transform, effect.transform),
+                    renderer.GetType().Name, renderer.sortingOrder, effect.GetEffectiveOrder(targetOrder + baseOrder), baseOrder, keepChildOrder, useCachedBaseOrder));
             }
         }
 

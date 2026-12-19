@@ -1,5 +1,10 @@
 # 音频与本地化API
 
+> **契约变更（2026-12-05 AudioModule 修复）**：`IAudioModule` 的播放与资源接口已变更，完整契约见 [播放句柄与资源所有权](../音频系统/播放句柄与资源所有权.md)。
+> - `Play` 返回 `AudioPlaybackHandle`（不再是 `AudioAgent`），默认 `bAsync = true`，追加 `CancellationToken`。
+> - `PutInAudioPool` 移除，改用 `PreloadAsync`（字符串与集合重载，均可等待/取消）；`AudioClipPool` 移除，改用只读 `CachedClipCount`。
+> - 追加 `GetCategoryDefaultVolume` / `GetCategoryDefaultEnable`；分类开关改为输出静音语义。
+
 <cite>
 **本文档引用的文件**
 - [IAudioModule.cs](file://Assets/TEngine/Runtime/Module/AudioModule/IAudioModule.cs)

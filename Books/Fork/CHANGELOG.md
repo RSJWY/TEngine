@@ -2,6 +2,22 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-06
+
+- UI 层级加入 HUD、Popup、Loading，保留旧层级 ID；补齐容量检查、动态 Widget/特效重排、全屏遮挡豁免及关闭/输入状态一致性，加载页与输入弹窗迁至专用层。源码逻辑回归与构建证据见研究记录，真实 Unity 验证待补。详见 [ui-expansion.md](ui-expansion.md)。
+
+## 2026-12-05
+
+- 修复版本线切换时旧缓存目录残留：`AppVersionLineGuard` 原先委托的 `ClearAllBundleFiles()` 是 YooAsset 包级清理，只作用于当前包自己的沙盒根（即新版本线 `appline-{新版本}/{包名}/`），旧版本线 `appline-{旧版本}/` 整棵目录不属于任何已初始化的包，跨版本升级会逐次累积残留。新增 `IResourceModule.ClearOtherAppVersionLineCaches()`：同步扫描缓存根下所有 `appline-*` 目录，删除与当前版本线（`appline-{当前版本}`，经 `SanitizePathSegment` 同规则清洗后比对）不匹配的整棵目录；多开实例（`instance-{id}`）位于 appline 目录内部，随旧版本线一并清除；单个目录删除失败只记日志，不影响其余目录与启动流程。核心逻辑拆为 `ResourceModule.ClearAppVersionLineDirectories(cacheRoot, currentLine)` 静态方法（可注入任意临时目录验证）。守卫改为调用该函数 + 既有 `ClearPackageVersionRecords()`，不再调用包级 `ClearAllBundleFiles`。详见 [app-version-line.md](app-version-line.md)。
+
+## 2026-11-29
+
+- 资源清单绑定 App 版本线（五层兜底）：清单不再跨 exe 基础包串用。①「安装包版本」从只读的安装包配置页移到打包窗口「高级 / 版本号」并改为可编辑，编辑/开窗/构建三处经 `ApplyAppVersion` 同步到 `UpdateSetting.Version` + `PlayerSettings.bundleVersion`，新增 `UpdateSetting.SetVersion`；②`UpdateSetting.GetRemotePackageSubPath` 拼入版本线，远端地址变为 `.../{项目}/{平台}/{版本}/{包名}/`；③`PackageMetadata` 新增 `appVersionLine`/`buildTime`，`ReleaseTools` 构建时写入 PackageNote，`ProcedureInitResources` 校验不一致即弹窗退出（旧清单无该字段时放行）；④`ResourceModule.BuildIsolatedRoot` 让沙盒根目录变为 `appline-{版本}/{包名}`（与 `instance-{实例}` 叠加）；⑤新增 `AppVersionLineGuard`，启动时 `PlayerPrefs["TEngine.AppVersionLine"]` 与当前版本线不一致即自清理一次沙盒缓存与各包本地版本记录（首次运行只登记不清理），清理后不再走「远端失败回退本地版本」分支；版本记录清理委托给新增的 `IResourceModule.ClearPackageVersionRecords()`，守卫不直接操作 `VersionKey`。详见 [app-version-line.md](app-version-line.md)。
+
+## 2026-11-23
+
+- 安装包输出目录平台化：Inno Setup 产物目录不再写死 `Releases/Windows/setup`，`BuildConfig`/`BuildPipelineSetting` 新增 `InstallerOutputRoot`（默认 `./Releases/Installer/`，支持工程根相对路径与绝对路径，留空回退历史目录）与 `InstallerPlatformSubfolder`（默认开，按 `Windows`/`Linux` 分子目录）；`ReleaseTools` 补 `GetResolvedInstallerOutputRoot`/`GetInstallerPlatformOutputRoot`/`GetInstallerPlatformFolderName`，`InnoSetupBuilder` 新增 `ResolveInstallerOutputDir` 与 `SyncIssOutputDir`（构建前把 `OutputDir=` 改写成解析后的绝对路径并保留原行尾，等于历史默认时仍写 `setup`，模板缺行时自动补在 `[Setup]` 后），`BuildInstaller` 增加 `buildConfig` 参数。打包窗口「安装包配置」新增「安装包输出目录」BoxGroup（根目录 浏览/默认值/打开 + 按平台分子目录开关），预览、构建日志与「从模板重新生成」都走同一解析结果；`CLIBridge` 新增 `installerOutputRoot`/`installerPlatformSubfolder` 两字段并回传解析后的 `installerOutputPath`。Linux debkit 产物目录未纳入本次改动。详见 [resource-build.md](resource-build.md)。
+
 ## 2026-10-30
 
 - 安装包多配置档案（Windows 多 iss / Linux 多 conf）：Windows 侧 `setup.iss` 保留为唯一模板、构建过程永不回写，每份配置对应一份编辑脚本 `setup.<配置名>.iss`（默认配置名 `generated`，与历史 `setup.generated.iss` 一致），面板「iss 配置」切换后按落盘脚本回填 6 项 `#define`，构建只回写所选脚本，并新增「从模板创建」；Linux 侧 `Releases/Linux/appConfigs/*.conf` 即变体，写入/回读/预览/WSL 打包全部作用于所选 conf，同样支持「从模板创建」（以 `example.conf` 键集为模板生成，同名先确认覆盖）。BuildCLI 新增 `installerIssScript` / `debkitConfFile` / `debkitDistro` 三字段（随预设与 `_last_session` 保存）与 `buildLinuxInstaller` 动作，CLI 增加 `--iss-script` / `--debkit-conf` / `--debkit-distro`。详见 [resource-build.md](resource-build.md)。

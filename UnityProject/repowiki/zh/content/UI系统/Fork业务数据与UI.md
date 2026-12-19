@@ -2,6 +2,10 @@
 
 本文汇总当前 fork 的 DataBinding、客户端存档、UGUI 扩展和相关工具。迁移背景与关键文件见 [Fork 定制改动总览](../../../../../Books/Fork/README.md)。
 
+## UI 层级与排序
+
+UI 使用 Bottom → HUD → UI → Top → Popup → Tips → Loading → System 八层，保留旧层级 ID，补齐容量检查、动态 Widget/特效重排、全屏遮挡豁免及可见顶部查询。完整契约见 [UI层级与排序](UI层级与排序.md)。
+
 ## DataBinding
 
 DataBinding 是纯数据变化通知，不依赖 `UIWindow`、`UIWidget` 或 `GameEvent`，适合高频状态同步。
