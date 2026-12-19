@@ -88,8 +88,8 @@ namespace GameLogic
 
         // ===== 加载页文案配置（SceneLoadTipsConfig） =====
 
-        /// <summary>SO 资源地址（YooAsset location，文件名 = SceneLoadTipsConfig）。</summary>
-        private const string TipsConfigAssetLocation = "SceneLoadTipsConfig";
+        /// <summary>SO 资源地址（YooAsset location，Configs 分组采用 分组名_文件名 规则 = Configs_SceneLoadTipsConfig）。</summary>
+        private const string TipsConfigAssetLocation = "Configs_SceneLoadTipsConfig";
 
         /// <summary>SO 配置缓存（首次访问时通过 ResourceModule 同步加载）。</summary>
         private SceneLoadTipsConfig _tipsConfig;

@@ -34,7 +34,7 @@ namespace GameLogic
     /// </summary>
     public class UIImageEffect : BaseMeshEffect
     {
-        private const string MATERIAL_LOCATION = "UIMat";
+        private const string MATERIAL_LOCATION = "Materials_UIMat";
         private const string GRAY_KEY_WORD_NAME = "GRAY_ON";
         private const string CIRCLE_KEY_WORD_NAME = "_IsCircle";
         private static readonly int IS_CIRCLE = Shader.PropertyToID(CIRCLE_KEY_WORD_NAME);
