@@ -46,5 +46,6 @@
 - [AudioPlaybackScope](../../Assets/TEngine/Runtime/Module/AudioModule/AudioPlaybackScope.cs)、[AudioLimitRegistry](../../Assets/TEngine/Runtime/Module/AudioModule/AudioLimitRegistry.cs)、[AudioPreset](../../Assets/TEngine/Runtime/Module/AudioModule/AudioPreset.cs)。
 - [试听服务](../../Assets/TEngine/Editor/AudioModule/AudioPreviewService.cs)、[预设 Inspector](../../Assets/TEngine/Editor/AudioModule/AudioPresetInspector.cs)、[Scene 可视化](../../Assets/TEngine/Editor/AudioModule/AudioSourceSceneView.cs)。
 - [逻辑回归说明](../../Tools/AudioModuleTests/README.md)、[项目 Wiki 契约](../../repowiki/zh/content/音频系统/播放句柄与资源所有权.md)。
+- 前置阶段研究（已归档）：[设计初评](./archive/2026/2026-12-05-audiomodule-design-review.md)、[当前设计复核](./archive/2026/2026-12-05-audiomodule-design-verification.md)、[修复后实现边界复核](./archive/2026/2026-12-05-audiomodule-implementation-followup.md)。
 
 没有提交、推送、改 Scene/Prefab YAML 或覆盖用户无关修改。

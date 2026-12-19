@@ -26,7 +26,7 @@
 下方早期记录里若出现 `Bindable*`、`Tools/Binding`、`Tools/Data Binding`、`Generated/Binding`、`XxxBinding` 或旧格式化 Attribute 设想，应按本节为准。
 
 时间：2026-06-30
-项目路径：`E:\WorkSpace\TEngine\UnityProject`
+项目路径：`<repo>/UnityProject`
 性质：临时交接总结，供后续会话继续优化或接手实现。
 
 ## 用户目标
@@ -418,7 +418,7 @@ _binding.SyncAndFlush(data);
 已执行：
 
 ```powershell
-git -c safe.directory=E:/WorkSpace/TEngine -C E:\WorkSpace\TEngine diff --check -- UnityProject/Assets/GameScripts/HotFix/GameLogic/Binding UnityProject/Assets/GameScripts/HotFix/GameLogic/Generated UnityProject/Assets/Editor/Tools/BindableGenerator
+git -c safe.directory=<repo> -C <repo> diff --check -- UnityProject/Assets/GameScripts/HotFix/GameLogic/Binding UnityProject/Assets/GameScripts/HotFix/GameLogic/Generated UnityProject/Assets/Editor/Tools/BindableGenerator
 ```
 
 结果：通过。

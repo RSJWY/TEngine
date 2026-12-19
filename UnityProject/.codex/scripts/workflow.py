@@ -17,7 +17,9 @@ def parser():
     root.add_argument("--project", type=Path, help="Explicit Unity project root (default: this script's project).")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="Read-only environment and project connection preflight.")
-    commands.add_parser("check", help="Validate instructions, links, and deterministic unit tests.")
+    commands.add_parser("check", help="Validate instructions, links, summary docs, and deterministic unit tests.")
+    docs_audit_cmd = commands.add_parser("docs-audit", help="Zero-dependency audit of conversation-summaries and code-research.")
+    docs_audit_cmd.add_argument("--strict", action="store_true", help="Fail if any budget or naming warnings are present.")
     verify = commands.add_parser("verify", help="Run the selected validation profile.")
     verify.add_argument("--profile", choices=("docs", "code", "unity", "full"), required=True)
     verify.add_argument("--test-filter", default="TEngine.Workflow", help="Explicit test selection, never all third-party tests.")
@@ -74,8 +76,11 @@ def dispatch(run, args):
     if args.command == "doctor":
         checks.doctor(run)
     elif args.command == "check":
+        run.step("summary-docs-audit", lambda: checks.summary_docs(run.context))
         run.step("skill-and-document-structure", lambda: checks.structure(run.context))
         run.step("workflow-unit-tests", lambda: checks.unit_tests(run))
+    elif args.command == "docs-audit":
+        run.step("summary-docs-audit", lambda: checks.summary_docs(run.context, strict=args.strict))
     elif args.command == "verify":
         if args.timeout < 1 or not args.test_filter.strip():
             raise WorkflowError("Timeout and test filter must be nonempty/positive.")

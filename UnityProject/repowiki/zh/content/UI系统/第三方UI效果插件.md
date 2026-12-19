@@ -2,7 +2,7 @@
 
 本文介绍项目中集成的两个 Coffee 系列 UGUI 视觉效果插件。它们是第三方开源插件，不属于 TEngine 框架，但已在项目中正确配置，可直接在业务侧使用。
 
-> 深度研究报告见 [conversation-summaries/code-research/2026-09-24-uieffect-uisoftmask-research.md](../../../../../../conversation-summaries/code-research/2026-09-24-uieffect-uisoftmask-research.md)。
+> 深度研究报告见 [conversation-summaries/code-research/archive/2026/2026-09-24-uieffect-uisoftmask-research.md](../../../../conversation-summaries/code-research/archive/2026/2026-09-24-uieffect-uisoftmask-research.md)。
 > Fork 专题文档见 [Books/Fork/third-party-plugins.md](../../../../../../Books/Fork/third-party-plugins.md)。
 
 ## 插件概览

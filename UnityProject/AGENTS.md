@@ -68,8 +68,9 @@
 
 | 子命令 | 用途 |
 |---|---|
-| `doctor` / `check` | 环境预检 / 结构与离线测试 |
-| `verify --profile docs` | 文档检查，不连接 Editor |
+| `doctor` / `check` | 环境预检 / 结构、总结文档体检与离线测试 |
+| `docs-audit` | 总结与研究报告索引一致性、体积与规范体检（零外部依赖，可加 `--strict`） |
+| `verify --profile docs` | 文档检查（含 `docs-audit`），不连接 Editor |
 | `verify --profile code` | docs + 完整解决方案构建 |
 | `verify --profile unity` | Editor 编译、指定资源及明确测试集 |
 | `verify --profile full` | 全部验证，另含 Luban 导出与浏览器回归；本项目默认不使用，不能为通过而擅自启用 Luban |
@@ -81,7 +82,7 @@
 
 - 长期说明放 `repowiki/`；新增页面按功能域归类并保持导航可达。随项目交付的说明不能仅留在上级仓库。
 - 用户要求研究代码时，详细研究并记录到 `conversation-summaries/code-research/`；会话总结放 `conversation-summaries/`。各自只有一个 `INDEX.md`，新增正文同步索引；先按关键词定位，再按需读正文。
-- 文档维护前必须读取上表规范；同主题优先续写，明确替代与验证状态，归档不丢证据、不擅自批量整理无关历史。
+- 文档维护前必须读取上表规范；同主题优先续写，遵守冷热分层、索引硬预算与归档不丢证据原则，新增或整理后执行 `python .codex/scripts/workflow.py docs-audit` 核验。
 - 用户要求存储记忆时，保存到随仓库走的项目级记忆，不仅保存在工具私有存储。
 - `tasks/` 存暂存任务，`.plans/` 存跨会话计划（目标、步骤、涉及代码、约束、验证）；未经用户明确要求不执行。执行前读取当前文件，任务完成后删除或标记完成。
 - 仅在明确修改框架且上级仓库存在时，经用户同意维护 Fork 分层文档与 CHANGELOG，并同步 Wiki 的“当前Fork定制功能”入口；日常业务不执行此流程。

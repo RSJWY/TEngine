@@ -3,7 +3,7 @@
 - 日期：2026-12-05。
 - 状态：**第一批/第二批与四项通用能力已实施；第三批按已落地部分标注，Unity 运行验收未完成（见第 9 节）**。
 - 基线：当前磁盘已经存在 AudioPlaybackHandle、AudioPlaybackRequest、AudioClipCache/Lease，以及异步播放、静音语义等修复实现；不按旧版本重新实施。
-- 前置文档：[修复计划与实施记录](./2026-12-05-audiomodule-repair-plan.md)、[新实现边界复核](../conversation-summaries/code-research/2026-12-05-audiomodule-implementation-followup.md)。旧计划记录编译尝试，但 Unity 运行验收仍未完成，本方案不将其视为已验证基线。
+- 前置文档：[修复计划与实施记录](./2026-12-05-audiomodule-repair-plan.md)、[新实现边界复核](../conversation-summaries/code-research/archive/2026/2026-12-05-audiomodule-implementation-followup.md)。旧计划记录编译尝试，但 Unity 运行验收仍未完成，本方案不将其视为已验证基线。
 - 初次制定时仅授权文档；现有实现已落盘，本轮用户明确要求“审核，有问题直接修改”，本次按当前实现修复并记录证据，见第 10 节。
 - 用户已选的追加能力：**音效预设、并发限制与冷却、播放作用域、编辑器试听与声源可视化**（原候选 1/3/7/12）。第 3–7 节保留设计目标，不将“已有代码”等同“运行验收通过”。
 

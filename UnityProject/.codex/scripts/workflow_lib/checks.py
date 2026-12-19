@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from urllib.parse import unquote, urlsplit
 
 from .core import WorkflowError, blocked, project_lock, require_success
+from . import docs_audit
 from .unity import Unity
 
 
@@ -168,8 +169,13 @@ def doctor(run):
     run.step("editor-connection", Unity(run).ready)
 
 
+def summary_docs(context, strict=False):
+    return docs_audit.audit(context.project, strict=strict)
+
+
 def verify(run, profile, query, filter_type, timeout, assets):
     if profile in ("docs", "code", "full"):
+        run.step("summary-docs-audit", lambda: summary_docs(run.context))
         run.step("skill-and-document-structure", lambda: structure(run.context))
         run.step("workflow-unit-tests", lambda: unit_tests(run))
     if profile in ("code", "full"):

@@ -4,7 +4,7 @@
 - 状态：**已实施（阶段 0–3 完成、阶段 4 验证部分受阻，见第八节）**。
 - 本次授权范围：制定并保存计划；没有执行框架修复、业务迁移、资源写入、依赖安装或提交。
 - 目标：保留 Module → Category → Agent 与 Mixer 分类架构，修复播放状态和资源所有权，提供可安全控制单次播放的接口。
-- 依据：[当前设计复核](../conversation-summaries/code-research/2026-12-05-audiomodule-design-verification.md)。同日初评中的过强结论以复核为准。
+- 依据：[当前设计复核](../conversation-summaries/code-research/archive/2026/2026-12-05-audiomodule-design-verification.md)。同日初评中的过强结论以复核为准。
 - 后续优化：[AudioModule 优化方案](./2026-12-05-audiomodule-optimization-design.md) 基于本文件实施记录对应的新代码，补齐取消、预加载、资源交付与测量方案；该方案尚未执行。
 - 实施位置包含 `TEngine.Runtime`，属于框架改动；开始实施时以用户后续对本计划的执行指令为依据，不因计划已经存在而自行执行。
 

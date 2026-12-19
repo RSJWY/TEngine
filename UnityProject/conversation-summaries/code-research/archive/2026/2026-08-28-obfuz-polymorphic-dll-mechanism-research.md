@@ -77,5 +77,5 @@ else { /* 原有混淆产物拷贝循环 */ }
 
 ## 相关记录
 
-- 实施记录：[会话总结](../2026-08-28-obfuz-polymorphic-dll-hotupdate-summary.md)
+- 实施记录：[会话总结](../../../archive/2026/2026-08-28-obfuz-polymorphic-dll-hotupdate-summary.md)
 - fork 文档：`Books/Fork/obfuscation.md`「Obfuz 多态 DLL 热更产物集成」

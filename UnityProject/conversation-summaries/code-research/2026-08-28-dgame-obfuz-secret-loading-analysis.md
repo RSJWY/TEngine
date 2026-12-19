@@ -2,7 +2,7 @@
 
 > 研究日期：2026-08-28
 > 研究对象：DGame（`E:\Unity\DGame\GameUnity`）的 Obfuz 密钥运行时初始化实现，对比 TEngine（本仓库）当前 Obfuz 集成状态
-> 关联文档：[2026-08-14 Obfuz 运行时初始化与混淆范围研究](./2026-08-14-obfuz-runtime-and-scope-research.md)
+> 关联文档：[2026-08-14 Obfuz 运行时初始化与混淆范围研究](./archive/2026/2026-08-14-obfuz-runtime-and-scope-research.md)
 
 ## 一、DGame 的密钥加载实现
 
@@ -519,5 +519,5 @@ TEngine 的 Obfuz 集成在**编辑器侧**（ObfuzConfigWindow 配置窗口、B
 
 ## 关联文档
 
-- [2026-08-14 Obfuz 运行时初始化与混淆范围研究](./2026-08-14-obfuz-runtime-and-scope-research.md) — Obfuz 3.1.0 运行时初始化顺序、RegisterReflectionType 语义、混淆范围决策矩阵
-- [2026-08-28 DGame 与 TEngine 启动加载流程对比研究](./2026-08-28-dgame-vs-tengine-startup-flow-comparison.md) — 两个项目完整启动流程链路对比
+- [2026-08-14 Obfuz 运行时初始化与混淆范围研究](./archive/2026/2026-08-14-obfuz-runtime-and-scope-research.md) — Obfuz 3.1.0 运行时初始化顺序、RegisterReflectionType 语义、混淆范围决策矩阵
+- [2026-08-28 DGame 与 TEngine 启动加载流程对比研究](./archive/2026/2026-08-28-dgame-vs-tengine-startup-flow-comparison.md) — 两个项目完整启动流程链路对比
