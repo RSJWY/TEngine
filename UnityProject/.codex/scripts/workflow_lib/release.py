@@ -23,6 +23,7 @@ VALID_CLI_ACTIONS = {
     "copyAotDll",
     "switchPlatform",
     "buildInstaller",
+    "buildLinuxInstaller",
 }
 APP_ID_DEFINE_RE = re.compile(r'^\s*#define\s+MyAppId\s+"([^"]*)"', re.M)
 
@@ -159,7 +160,13 @@ def validate_request(request: dict) -> dict:
         "packageVersion": str(request.get("packageVersion") or "(auto)"),
         "buildPlayer": bool(request.get("buildPlayer", False)),
         "buildInstaller": bool(request.get("buildInstaller", False)),
+        "buildLinuxInstaller": "buildLinuxInstaller" in effective_actions,
         "enablePublishCopy": bool(request.get("enablePublishCopy", False)),
+        "issScript": str(request.get("issScript") or request.get("installerIssScript") or "(default)"),
+        "installerOutputRoot": str(request.get("installerOutputRoot") or "(Unity default)"),
+        "installerPlatformSubfolder": bool(request.get("installerPlatformSubfolder", True)),
+        "debkitConfFile": str(request.get("debkitConfFile") or "(package default)"),
+        "debkitDistro": str(request.get("debkitDistro") or "(WSL default)"),
     }
 
 

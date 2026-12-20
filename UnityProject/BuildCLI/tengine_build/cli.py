@@ -20,7 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_p = sub.add_parser("run", help="执行一次构建（默认 action=build）")
     run_p.add_argument("--action", default=None, action="append",
                        choices=["build", "buildAb", "buildPlayer", "publish", "hotfixDll", "generateAll",
-                                "syncAotManifest", "copyAotDll", "switchPlatform", "buildInstaller"],
+                                "syncAotManifest", "copyAotDll", "switchPlatform", "buildInstaller",
+                                "buildLinuxInstaller"],
                        help="要执行的动作，可重复传入按顺序执行（如 --action hotfixDll --action buildAb）；"
                             "不传时用 --batch 任务的队列，否则单动作 build")
     run_p.add_argument("--batch", default=None,

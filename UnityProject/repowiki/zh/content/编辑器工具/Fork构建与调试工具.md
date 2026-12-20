@@ -33,13 +33,16 @@
 
 不打开 Unity Editor 的命令行/GUI 构建入口，与打包窗口共用同一套 `ReleaseTools` 构建链路（Unity 侧唯一入口 `Assets/TEngine/Editor/ReleaseTools/CLIBridge.cs`，`-tengineConfig=<json>` 驱动，退出码回传结果），不会另建平行构建实现。
 
-- GUI 覆盖打包窗口「构建」相关能力：热更 DLL（编译拷贝 / GenerateAll / 同步 AOT 清单 / 拷贝 AOT DLL）、构建 AB / 一键 AB+Player / 仅 Player / 发布整理 / 切换平台、统一/独立版本号模式（可从上次构建读取每包版本）、AB 输出目录、发布整理、高级项。
+- GUI 覆盖打包窗口「构建」相关能力：热更 DLL（编译拷贝 / GenerateAll / 同步 AOT 清单 / 拷贝 AOT DLL）、构建 AB / 一键 AB+Player / 仅 Player / 发布整理 / 切换平台、修复包单包快速发布、统一/独立版本号模式（可从上次构建读取每包版本）、AB 输出目录、发布整理、高级项。
 - 项目目录与 `Unity.exe` 可配置，目录校验与编辑器版本联动；配置存 `BuildCLI/presets/*.json`，对 Unity `.asset` 只读（「从 Unity 窗口配置读取」为单向导入）。
 - `--no-gui` 纯命令行模式适合 CI：`python -m tengine_build --no-gui run --action buildAb --target StandaloneWindows64 --preset 名字`。
 - batchmode 是独立 Unity 进程，**必须先关闭已打开的 Editor**（Library 锁互斥）；切平台走独立进程冷启动，避开窗口模式切平台的 domain reload。
 - Player 构建需要 GPU，不使用 `-nographics`。
 - 每次构建在 `BuildCLI/logs/<时间戳>/` 留存 `unity.log` + `build_request.json`。
 - 安装包已纳入 CLI：`buildInstaller` 动作用 `--iss-script` 选 iss 配置；`buildLinuxInstaller` 动作用 `--debkit-conf` / `--debkit-distro` 选 conf 与 WSL 发行版。三个字段随预设与 `_last_session` 保存。
+- 修复包入口位于「快速构建 → 修复包（单包快速发布）」：选择资源包和修复版本后只构建该包，自动关闭热更 DLL、Player 和最小包步骤，并复用当前发布整理配置；请求仍通过 `buildAb + packageName + PerPackage` 进入 `CLIBridge`。
+- 安装包输出根目录与按平台分子目录配置同步到 BuildCLI；BuildCLI 会把内部 `installerIssScript` 转换为 `CLIBridge` 协议字段 `issScript`，避免选择的 iss 配置静默回退到默认脚本。
+- 切换到 `PerPackage` 模式时，统一版本号会初始化所有包的版本输入，与打包工具窗口保持一致。
 
 ### 批量执行（多步骤队列）
 

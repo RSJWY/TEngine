@@ -23,6 +23,7 @@ ISS_TEMPLATE_NAME = "setup.iss"
 ISS_NAME_PREFIX = "setup."
 ISS_EXTENSION = ".iss"
 DEFAULT_ISS_CONFIG = "generated"
+DEFAULT_INSTALLER_OUTPUT_ROOT = "./Releases/Installer/"
 
 
 def list_iss_configs(project_dir: Path | None = None) -> list[str]:
@@ -157,10 +158,17 @@ class BuildFormState:
     installerWatermark: str = ""
     # 选中的安装包配置名；编辑脚本是 Releases/Windows/setup.<配置名>.iss；空 = generated
     installerIssScript: str = ""
+    # 安装包输出根目录（空 = Unity 侧历史默认目录）
+    installerOutputRoot: str = DEFAULT_INSTALLER_OUTPUT_ROOT
+    # 输出根目录下按 Windows/Linux 再分子目录
+    installerPlatformSubfolder: bool = True
     # Linux debkit：选中的 conf 文件名（appConfigs/<name>.conf）；空 = 按包名
     debkitConfFile: str = ""
     # Linux debkit：WSL 发行版；空 = 默认发行版
     debkitDistro: str = ""
+    # 修复包单包快速发布（仅 GUI 本地状态，不直接下发 CLIBridge）
+    repairPackageName: str = ""
+    repairPackageVersion: str = ""
     # 构建超时（分钟，0 = 不限）
     buildTimeoutMinutes: int = 0
     # 批量执行：绑定预设名（空 = 使用当前表单）；执行时 Python 侧专用，不下发 CLIBridge
@@ -383,6 +391,12 @@ def load_form_from_build_pipeline_setting(project_dir: Path | None = None) -> Bu
     state.buildPlayer = bool(fields.get("BuildPlayer", False))
     state.playerOutputPath = str(fields.get("PlayerOutputPath", "") or "")
     state.cleanPlayerOutputDirectory = bool(fields.get("CleanPlayerOutputDirectory", True))
+    state.isccPath = str(fields.get("IsccPath", "") or "")
+    state.installerIssScript = str(fields.get("InstallerIssScript", "") or "")
+    state.installerOutputRoot = str(fields.get("InstallerOutputRoot", "") or DEFAULT_INSTALLER_OUTPUT_ROOT)
+    state.installerPlatformSubfolder = bool(fields.get("InstallerPlatformSubfolder", True))
+    state.debkitConfFile = str(fields.get("DebkitConfFile", "") or "")
+    state.debkitDistro = str(fields.get("DebkitWslDistro", "") or "")
     return state
 
 

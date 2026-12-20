@@ -710,3 +710,50 @@ Inno Setup 的产物目录此前写死在 `Releases/Windows/setup`：iss 模板�
 ### 相关记录
 
 - Issue [#6](https://github.com/RSJWY/TEngine/issues/6) 优化计划第 1 项「安装包输出目录平台化」。
+
+## BuildCLI 与打包窗口增量对齐
+
+### 背景
+
+打包窗口新增单包修复发布、Linux 安装包和安装包输出目录配置后，外置 `BuildCLI` 需要继续复用同一套 `CLIBridge` 协议，避免 GUI 与 Unity 窗口分别维护不同的构建语义。
+
+### 改动摘要
+
+- BuildCLI「快速构建」页新增「修复包（单包快速发布）」：选择资源包和修复版本后，只构建该包并按当前发布整理配置输出；自动关闭热更 DLL、Player 和最小包步骤，不改其它资源包版本号。
+- GUI 与 `--no-gui` CLI 都支持 `buildLinuxInstaller`，可通过 `--debkit-conf` 和 `--debkit-distro` 选择 Linux `conf` 与 WSL 发行版；项目 release CLI 的动作校验同步放行该动作。
+- BuildCLI 安装包配置新增 `installerOutputRoot` 与 `installerPlatformSubfolder`，从 `BuildPipelineSetting.asset` 读取并下发给 `CLIBridge`。
+- BuildCLI 内部的 `installerIssScript` 在生成请求时转换为协议字段 `issScript`，保证选择的 `setup.<配置名>.iss` 不会静默回退到默认配置。
+- 切换到 `PerPackage` 版本模式时，统一版本号会初始化所有包的版本输入，行为与打包窗口一致。
+
+### 使用方式
+
+GUI 中可在「快速构建 → 修复包（单包快速发布）」执行修复包。无界面模式可直接构建指定资源包：
+
+```powershell
+python -m tengine_build --no-gui run --action buildAb \
+  --package DefaultPackage --version 2026-12-20-720
+```
+
+Windows / Linux 安装包动作：
+
+```powershell
+python -m tengine_build --no-gui run --action buildInstaller --iss-script customer-a
+python -m tengine_build --no-gui run --action buildLinuxInstaller \
+  --debkit-conf example.conf --debkit-distro ai-dev
+```
+
+### 注意事项
+
+- 修复包仍通过 `buildAb + packageName + PerPackage` 下发给 `CLIBridge`，没有新增 Unity 侧平行构建入口。
+- BuildCLI 的 Python 配置只读导入 Unity 资产，预设和会话文件不会回写 `BuildPipelineSetting.asset`。
+- batchmode 执行前仍需关闭占用工程的 Unity Editor；Player 构建不使用 `-nographics`。
+
+### 关键文件
+
+- `UnityProject/BuildCLI/tengine_build/app.py`
+- `UnityProject/BuildCLI/tengine_build/cli.py`
+- `UnityProject/BuildCLI/tengine_build/config_store.py`
+- `UnityProject/BuildCLI/tengine_build/dto.py`
+- `UnityProject/BuildCLI/tengine_build/unity_runner.py`
+- `UnityProject/.codex/scripts/workflow_lib/release.py`
+- `Assets/TEngine/Editor/ReleaseTools/CLIBridge.cs`

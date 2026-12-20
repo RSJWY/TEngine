@@ -34,6 +34,13 @@ def dump_request(state: BuildFormState, log_dir: Path, actions: list[str] | None
     """
     data = asdict(state)
     payload = {k: v for k, v in data.items() if k not in _LOCAL_ONLY_FIELDS}
+    # BuildCLI 内部使用更贴近设置面板的 installerIssScript，CLIBridge DTO
+    # 的协议字段是 issScript。不要把内部字段名直接下发，否则安装包动作会
+    # 静默回退到默认配置。
+    payload["issScript"] = payload.pop("installerIssScript", "")
+    # 修复包字段只用于 GUI 生成一次性的 buildAb 请求。
+    payload.pop("repairPackageName", None)
+    payload.pop("repairPackageVersion", None)
     if actions is None:
         actions = [state.action] if state.action else ["build"]
     actions = [a for a in actions if a]

@@ -2,6 +2,10 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-20
+
+- BuildCLI 对齐打包窗口新增能力：增加单包修复发布、Linux debkit 安装包动作、安装包输出目录配置、iss 配置字段映射和 PerPackage 版本初始化；同步更新 release CLI 动作校验。详见 [resource-build.md](resource-build.md)。
+
 ## 2026-12-06
 
 - UI 层级加入 HUD、Popup、Loading，保留旧层级 ID；补齐容量检查、动态 Widget/特效重排、全屏遮挡豁免及关闭/输入状态一致性，加载页与输入弹窗迁至专用层。源码逻辑回归与构建证据见研究记录，真实 Unity 验证待补。详见 [ui-expansion.md](ui-expansion.md)。

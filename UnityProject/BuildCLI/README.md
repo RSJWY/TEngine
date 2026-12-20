@@ -44,8 +44,9 @@ python -m tengine_build --no-gui batch --list
 | 目标平台 / 构建管线 / 压缩方式 | `BuildConfig.BuildTarget / BuildPipeline / CompressOption` |
 | 版本号模式（统一 / 独立） | `PackageVersionMode`（Unified / PerPackage），PerPackage 表格可「从上次构建读取」 |
 | AB 输出目录 / 发布目录 / Player 输出 | `OutputRoot / PublishRoot / PlayerOutputPath` |
+| 修复包（单包快速发布） | 选定一个资源包和版本，只构建该包并按当前发布整理设置输出 |
 | 热更 DLL（编译拷贝 / GenerateAll / AOT 清单 / AOT DLL） | `BuildDLLCommand.*` |
-| 构建动作（AB / AB+Player / Player / 发布整理 / 切换平台） | `ReleaseTools.BuildWithConfig / PublishFromExistingBuild / BuildImp / ActivateBuildTarget` |
+| 构建动作（AB / AB+Player / Player / 发布整理 / Windows 安装包 / Linux 安装包 / 切换平台） | `ReleaseTools.BuildWithConfig / PublishFromExistingBuild / BuildImp / ActivateBuildTarget` |
 | 高级（共享打包 / 路径校验 / 依赖DB / 清缓存 / 校验 / 内置拷贝 / 文件名风格 / Catalog） | `BuildConfig` 高级字段 |
 
 ## 架构
@@ -133,7 +134,16 @@ python -m tengine_build --no-gui run --action buildInstaller --iss-script custom
 
 # Linux 安装包（WSL 里执行 debkit）
 python -m tengine_build --no-gui run --action buildLinuxInstaller --debkit-conf example.conf --debkit-distro ai-dev
+
+# 修复包：只构建并发布一个资源包，不编译热更 DLL、不构建 Player
+python -m tengine_build --no-gui run --action buildAb --package DefaultPackage --version 2026-12-20-720
 ```
 
-三个字段（`installerIssScript` / `debkitConfFile` / `debkitDistro`）随预设 `presets/*.json` 与 `_last_session.json` 保存，
+安装包字段（`installerIssScript` / `debkitConfFile` / `debkitDistro` 及输出目录设置）随预设 `presets/*.json` 与 `_last_session.json` 保存，
 Unity 侧对应 `BuildPipelineSetting.asset` 的同名字段（`installerIssScript` 存的是配置名）。
+
+安装包输出根目录和按平台分子目录也随预设保存，并通过 `installerOutputRoot` / `installerPlatformSubfolder`
+下发给 CLIBridge。Windows 的 `installerIssScript` 会转换为 CLIBridge 的 `issScript` 协议字段。
+
+修复包 GUI 入口位于「快速构建」页的「修复包（单包快速发布）」区域。它会自动读取该资源包最近一次构建版本，
+也可以手工输入修复版本；发布目录由 Unity 侧按项目名、平台、版本线、版本号和资源包名计算。
