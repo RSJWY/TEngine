@@ -13,13 +13,15 @@ import shutil
 import subprocess
 import time
 import uuid
-from datetime import datetime, timezone
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
 
 
 class WorkflowError(Exception):
-    def __init__(self, message, status="failed"):
+    def __init__(self, message, status="failed", details=None):
         super().__init__(message)
         self.status = status
+        self.details = details
 
 
 def blocked(message):
@@ -90,13 +92,71 @@ def within(path, root):
     return path
 
 
+UNITY_VERSION_RE = re.compile(r"^\s*m_EditorVersion:\s*(\S+)", re.M)
+RUN_DIR_RE = re.compile(r"^(\d{8}T\d{6}Z)-[0-9a-zA-Z_-]+$")
+SVN_IGNORED_PREFIXES = (".codex/runs/", ".codex/runs", "Temp/", "Library/", "Obj/", "Logs/", "UserSettings/")
+
+
+def detect_repo_mode(project: Path, override: str = "auto") -> str:
+    mode = (override or "auto").strip().lower()
+    if mode in ("framework", "project"):
+        return mode
+    if mode != "auto":
+        raise WorkflowError(f"Unsupported repo mode: {override}")
+    parent = Path(project).resolve().parent
+    if (parent / "Books").is_dir() and (parent / "README.md").is_file() and (parent / "AGENTS.md").is_file():
+        return "framework"
+    return "project"
+
+
+def detect_unity_version(project: Path) -> str | None:
+    version_file = Path(project) / "ProjectSettings" / "ProjectVersion.txt"
+    if not version_file.is_file():
+        return None
+    try:
+        text = version_file.read_text(encoding="utf-8-sig")
+    except OSError:
+        return None
+    match = UNITY_VERSION_RE.search(text)
+    return match.group(1).strip() if match else None
+
+
+def unity_major_version(version: str | None) -> int | None:
+    if not version:
+        return None
+    match = re.match(r"^(\d+)", version.strip())
+    return int(match.group(1)) if match else None
+
+
+def detect_vcs(project: Path, repo: Path | None = None) -> tuple[str, Path | None]:
+    project = Path(project).resolve()
+    candidates = [project, *project.parents]
+    for directory in candidates:
+        if (directory / ".git").exists():
+            return "git", directory
+        if (directory / ".svn").is_dir():
+            return "svn", directory
+    if repo is not None:
+        repo = Path(repo).resolve()
+        if (repo / ".git").exists():
+            return "git", repo
+        if (repo / ".svn").is_dir():
+            return "svn", repo
+    return "none", None
+
+
 class Context:
-    def __init__(self, project=None):
+    def __init__(self, project=None, repo_mode="auto", unity_exe=None):
         self.project = Path(project or Path(__file__).resolve().parents[3]).resolve()
         for folder in ("Assets", "Packages", "ProjectSettings"):
             if not (self.project / folder).is_dir():
                 blocked(f"Not a Unity project: missing {self.project / folder}")
         self.repo = self.project.parent
+        self.repo_mode = detect_repo_mode(self.project, repo_mode)
+        self.unity_version = detect_unity_version(self.project)
+        self.unity_major = unity_major_version(self.unity_version)
+        self.vcs_type, self.vcs_root = detect_vcs(self.project, self.repo)
+        self.unity_exe_override = Path(unity_exe).resolve() if unity_exe else None
         self.scripts = self.project / ".codex" / "scripts"
         self.runs = self.project / ".codex" / "runs"
         self.cli = self.project / "Tools" / "unity.exe"
@@ -127,6 +187,8 @@ class Run:
             entry.update(status="passed", result=redact(result))
         except WorkflowError as exc:
             entry.update(status=exc.status, message=str(exc))
+            if exc.details is not None:
+                entry["result"] = redact(exc.details)
         except Exception as exc:
             entry.update(status="failed", message=f"{type(exc).__name__}: {exc}")
         entry["finishedAt"] = utcnow()
@@ -229,13 +291,13 @@ def project_lock(context):
         path.unlink(missing_ok=True)
 
 
-def workspace_fingerprint(context):
+def _git_fingerprint(root: Path) -> str:
     if not shutil.which("git"):
-        blocked("Git is required to bind approval to the current worktree.")
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=context.repo, capture_output=True)
+        blocked("Git is required to bind approval to the current Git worktree.")
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True)
     files = subprocess.run(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-        cwd=context.repo, capture_output=True,
+        cwd=root, capture_output=True,
     )
     if head.returncode or files.returncode:
         blocked("Cannot fingerprint repository; approval requires an initialized Git worktree.")
@@ -244,7 +306,7 @@ def workspace_fingerprint(context):
         if not item:
             continue
         name = os.fsdecode(item)
-        path = context.repo / name
+        path = root / name
         # Git-tracked files plus non-ignored inputs; never follow symlinks out of the repository.
         if path.is_symlink():
             hashes[name] = "link:" + os.readlink(path)
@@ -252,7 +314,194 @@ def workspace_fingerprint(context):
             hashes[name] = file_hash(path)
         else:
             hashes[name] = "missing"
-    return digest({"head": head.stdout.decode().strip(), "files": hashes})
+    return digest({"vcs": "git", "head": head.stdout.decode().strip(), "files": hashes})
+
+
+def _parse_svn_info_xml(xml_text: str) -> tuple[str, str]:
+    try:
+        tree = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        blocked(f"Cannot parse svn info XML: {exc}")
+    entry = tree.find("entry")
+    if entry is None:
+        blocked("svn info XML did not include an entry element.")
+    revision = entry.get("revision", "").strip()
+    url_elem = entry.find("url")
+    url = (url_elem.text or "").strip() if url_elem is not None else ""
+    if not revision:
+        blocked("svn info XML is missing revision.")
+    return revision, url
+
+
+def _parse_svn_status_xml(xml_text: str, base_dir: Path) -> dict[str, str]:
+    try:
+        tree = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        blocked(f"Cannot parse svn status XML: {exc}")
+    entries: dict[str, str] = {}
+    for entry in tree.findall(".//entry"):
+        raw_path = entry.get("path", "").replace("\\", "/")
+        if not raw_path:
+            continue
+        norm = raw_path.lstrip("./")
+        if any(norm == p.rstrip("/") or norm.startswith(p) for p in SVN_IGNORED_PREFIXES):
+            continue
+        wc_status = entry.find("wc-status")
+        item_state = wc_status.get("item", "unknown") if wc_status is not None else "unknown"
+        props_state = wc_status.get("props", "none") if wc_status is not None else "none"
+        target = base_dir / norm
+        if target.is_symlink():
+            content_sig = "link:" + os.readlink(target)
+        elif target.is_file():
+            content_sig = file_hash(target)
+        elif target.is_dir():
+            content_sig = "dir"
+        else:
+            content_sig = "missing"
+        entries[norm] = f"{item_state}:{props_state}:{content_sig}"
+    return dict(sorted(entries.items()))
+
+
+def _svn_fingerprint(root: Path) -> str:
+    if not shutil.which("svn"):
+        blocked("SVN CLI is required to bind approval to the current SVN worktree.")
+    info = subprocess.run(["svn", "info", "--xml"], cwd=root, capture_output=True)
+    status = subprocess.run(["svn", "status", "--xml"], cwd=root, capture_output=True)
+    if info.returncode or status.returncode:
+        blocked("Cannot fingerprint repository; approval requires a valid SVN working copy.")
+    revision, url = _parse_svn_info_xml(decode_output(info.stdout))
+    changes = _parse_svn_status_xml(decode_output(status.stdout), root)
+    return digest({"vcs": "svn", "url": url, "revision": revision, "changes": changes})
+
+
+def workspace_fingerprint(context):
+    vcs_type = getattr(context, "vcs_type", None)
+    vcs_root = getattr(context, "vcs_root", None)
+    if vcs_type is None:
+        vcs_type, vcs_root = detect_vcs(context.project, context.repo)
+    if vcs_type == "git":
+        return _git_fingerprint(vcs_root or context.repo)
+    if vcs_type == "svn":
+        return _svn_fingerprint(vcs_root or context.project)
+    blocked("Cannot fingerprint repository; approval requires an initialized Git or SVN worktree.")
+
+
+def _dir_size_bytes(path: Path) -> int:
+    total = 0
+    for item in path.rglob("*"):
+        if item.is_file() and not item.is_symlink():
+            try:
+                total += item.stat().st_size
+            except OSError:
+                pass
+    return total
+
+
+def _parse_run_timestamp(run_dir: Path) -> datetime:
+    match = RUN_DIR_RE.match(run_dir.name)
+    if match:
+        try:
+            return datetime.strptime(match.group(1), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        except ValueError:
+            pass
+    try:
+        return datetime.fromtimestamp(run_dir.stat().st_mtime, tz=timezone.utc)
+    except OSError:
+        return datetime.now(timezone.utc)
+
+
+def _run_is_passed(run_dir: Path) -> bool:
+    report = run_dir / "report.json"
+    if not report.is_file():
+        return False
+    try:
+        data = json.loads(report.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return False
+    return bool(data.get("finishedAt")) and data.get("status") == "passed"
+
+
+def clean_runs(
+    context: Context,
+    keep_last: int = 30,
+    keep_days: int = 14,
+    include_failed: bool = False,
+    dry_run: bool = False,
+    exclude_run_id: str | None = None,
+    now: datetime | None = None,
+) -> dict:
+    if keep_last < 0 or keep_days < 0:
+        raise WorkflowError("keep-last and keep-days must be non-negative.")
+    runs_dir = context.runs
+    approvals_dir = runs_dir / "approvals"
+    approvals_count = len(list(approvals_dir.glob("*.used"))) if approvals_dir.is_dir() else 0
+    if not runs_dir.is_dir():
+        return {
+            "dryRun": dry_run,
+            "keepLast": keep_last,
+            "keepDays": keep_days,
+            "includeFailed": include_failed,
+            "totalRuns": 0,
+            "keptCount": 0,
+            "removedCount": 0,
+            "removed": [],
+            "skippedFailedCount": 0,
+            "freedBytes": 0,
+            "protectedApprovals": approvals_count,
+        }
+
+    now_dt = now or datetime.now(timezone.utc)
+    cutoff = now_dt - timedelta(days=keep_days)
+
+    run_dirs = [
+        entry for entry in runs_dir.iterdir()
+        if entry.is_dir()
+        and entry.name != "approvals"
+        and (not exclude_run_id or entry.name != exclude_run_id)
+        and (RUN_DIR_RE.match(entry.name) or (entry / "report.json").is_file())
+    ]
+    run_dirs.sort(key=lambda d: (_parse_run_timestamp(d), d.name), reverse=True)
+
+    kept = []
+    removed = []
+    skipped_failed = 0
+    freed_bytes = 0
+
+    for idx, run_dir in enumerate(run_dirs):
+        ts = _parse_run_timestamp(run_dir)
+        within_last = idx < keep_last
+        within_days = ts >= cutoff
+        if within_last or within_days:
+            kept.append(run_dir.name)
+            continue
+        if not include_failed and not _run_is_passed(run_dir):
+            kept.append(run_dir.name)
+            skipped_failed += 1
+            continue
+        size = _dir_size_bytes(run_dir)
+        freed_bytes += size
+        removed.append({
+            "runId": run_dir.name,
+            "timestamp": ts.isoformat(),
+            "passed": _run_is_passed(run_dir),
+            "bytes": size,
+        })
+        if not dry_run:
+            shutil.rmtree(run_dir)
+
+    return {
+        "dryRun": dry_run,
+        "keepLast": keep_last,
+        "keepDays": keep_days,
+        "includeFailed": include_failed,
+        "totalRuns": len(run_dirs),
+        "keptCount": len(kept),
+        "removedCount": len(removed),
+        "removed": removed,
+        "skippedFailedCount": skipped_failed,
+        "freedBytes": freed_bytes,
+        "protectedApprovals": approvals_count,
+    }
 
 
 def make_plan(run, kind, command, parameters, high_risk=False, inputs=(), preview=None):

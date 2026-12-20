@@ -149,6 +149,45 @@ class DocsAuditTests(unittest.TestCase):
             self.assertTrue(any("share topic 'sample-feature'" in w for w in result["warnings"]))
             self.assertTrue(any("2026-12-19-second-summary.md" in c for c in result["archiveCandidates"]))
 
+    def test_wiki_audit_detects_broken_links_orphans_and_machine_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            wiki = root / "repowiki" / "zh" / "content"
+            _write(wiki / "index.md", "# Wiki\n- [快速开始](repowiki/zh/content/快速开始.md)\n- [断链](repowiki/zh/content/missing.md)\n")
+            _write(wiki / "快速开始.md", "# 快速开始\nClean page.\n")
+            _write(wiki / "孤儿页.md", "# 孤儿页\nNot linked from index.\n")
+
+            res = docs_audit.audit_wiki(root, strict=False)
+            self.assertEqual(res["pageCount"], 3)
+            self.assertEqual(res["reachableCount"], 2)
+            self.assertIn("repowiki/zh/content/孤儿页.md", res["orphanPages"])
+            self.assertTrue(any("broken relative link" in w for w in res["warnings"]))
+
+            with self.assertRaises(WorkflowError):
+                docs_audit.audit_wiki(root, strict=True)
+
+            # Machine path is a hard error even in non-strict mode
+            _write(wiki / "快速开始.md", "# 快速开始\nC:\\Users\\bob\\dev\\secret\n")
+            with self.assertRaises(WorkflowError) as err:
+                docs_audit.audit_wiki(root, strict=False)
+            self.assertIn("machine-specific path", str(err.exception))
+
+    def test_archive_candidates_mode_returns_suggested_targets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self._make_clean_project(root)
+            _write(
+                root / "conversation-summaries" / "2026-11-15-done-summary.md",
+                "---\nstatus: settled\ntopic: old-topic\nupdated: 2026-11-15\n---\n\n# Done\n",
+            )
+            res = docs_audit.audit(root, archive_candidates_only=True)
+            self.assertEqual(res["mode"], "archive-candidates")
+            self.assertEqual(res["count"], 1)
+            self.assertEqual(
+                res["candidates"][0]["suggestedTarget"],
+                "conversation-summaries/archive/2026-11/2026-11-15-done-summary.md",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

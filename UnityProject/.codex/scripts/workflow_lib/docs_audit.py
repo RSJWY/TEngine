@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 import re
+import subprocess
 from urllib.parse import unquote, urlsplit
 
-from .core import WorkflowError
+from .core import WorkflowError, detect_repo_mode, detect_vcs
 
 
 INDEX_MAX_ENTRIES = 100
@@ -302,13 +304,246 @@ def _audit_area(project_root: Path, spec: AreaSpec) -> dict:
     }
 
 
-def audit(project_root: Path, strict: bool = False) -> dict:
+def _suggest_archive_target(spec: AreaSpec, filename: str) -> str:
+    m = re.match(r"^(\d{4}-\d{2})-\d{2}-", filename)
+    bucket = m.group(1) if m else "misc"
+    return f"{spec.rel_dir}/archive/{bucket}/{filename}"
+
+
+def _audit_wiki_resolve_link(doc_path: Path, raw_target: str, project_root: Path) -> Path | None:
+    target = raw_target.split()[0].strip("<>")
+    parts = urlsplit(target)
+    if parts.scheme or target.startswith("#") or not parts.path:
+        return None
+    decoded = unquote(parts.path)
+    if decoded.startswith("repowiki/"):
+        return (project_root / decoded).resolve()
+    return (doc_path.parent / decoded).resolve()
+
+
+def audit_wiki(project_root: Path, strict: bool = False) -> dict:
+    """Audit repowiki/ for broken relative links, orphan pages, and sensitive paths."""
+    project_root = Path(project_root).resolve()
+    wiki_root = project_root / "repowiki" / "zh" / "content"
+    if not wiki_root.is_dir():
+        wiki_root = project_root / "repowiki"
+    if not wiki_root.is_dir():
+        return {
+            "present": False,
+            "pageCount": 0,
+            "entryFile": None,
+            "reachableCount": 0,
+            "orphanPages": [],
+            "errors": [],
+            "warnings": [],
+        }
+
+    pages = sorted(p.resolve() for p in wiki_root.rglob("*.md") if p.is_file())
+    page_set = set(pages)
+
+    entry_file = None
+    for candidate in (wiki_root / "index.md", wiki_root / "README.md", project_root / "repowiki" / "index.md"):
+        if candidate.is_file():
+            entry_file = candidate.resolve()
+            break
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    adjacency: dict[Path, set[Path]] = {p: set() for p in pages}
+
+    for page in pages:
+        rel = _rel(page, project_root)
+        text = page.read_text(encoding="utf-8-sig", errors="replace")
+        if MACHINE_PATH_RE.search(text) or CREDENTIAL_RE.search(text):
+            errors.append(f"{rel}: contains machine-specific path or suspected credential")
+
+        for line_no, raw_target in iter_markdown_links(text):
+            dest = _audit_wiki_resolve_link(page, raw_target, project_root)
+            if dest is None:
+                continue
+            if not dest.exists():
+                warnings.append(f"{rel}:{line_no}: broken relative link -> {raw_target}")
+                continue
+            if dest.is_file() and dest in page_set:
+                adjacency[page].add(dest)
+            elif dest.is_dir():
+                for child in dest.rglob("*.md"):
+                    rc = child.resolve()
+                    if rc in page_set:
+                        adjacency[page].add(rc)
+
+    reachable: set[Path] = set()
+    if entry_file and entry_file in page_set:
+        queue: deque[Path] = deque([entry_file])
+        reachable.add(entry_file)
+        while queue:
+            cur = queue.popleft()
+            for nxt in adjacency.get(cur, ()):
+                if nxt not in reachable:
+                    reachable.add(nxt)
+                    queue.append(nxt)
+        orphans = sorted(_rel(p, project_root) for p in pages if p not in reachable)
+        for orphan in orphans:
+            warnings.append(f"{orphan}: orphan wiki page unreachable from {_rel(entry_file, project_root)}")
+    else:
+        orphans = []
+        warnings.append(f"{_rel(wiki_root, project_root)}: missing entry page (index.md or README.md)")
+
+    result = {
+        "present": True,
+        "pageCount": len(pages),
+        "entryFile": _rel(entry_file, project_root) if entry_file else None,
+        "reachableCount": len(reachable),
+        "orphanPages": orphans,
+        "errorCount": len(errors),
+        "warningCount": len(warnings),
+        "errors": errors,
+        "warnings": warnings,
+    }
+    if errors:
+        raise WorkflowError("Wiki audit failed:\n- " + "\n- ".join(errors), details=result)
+    if strict and warnings:
+        raise WorkflowError(
+            "Wiki audit failed in strict mode (warnings present):\n- " + "\n- ".join(warnings[:20]),
+            details=result,
+        )
+    return result
+
+
+def collect_archive_candidates(project_root: Path) -> list[dict]:
+    """Read-only structured list of settled/superseded docs with suggested archive paths."""
+    project_root = Path(project_root).resolve()
+    items: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    for spec in AREAS:
+        area_dir = (project_root / spec.rel_dir).resolve()
+        if not area_dir.is_dir():
+            continue
+        index_path = area_dir / "INDEX.md"
+        if index_path.is_file():
+            in_archive = False
+            for line in index_path.read_text(encoding="utf-8-sig").splitlines():
+                if re.match(r"^##\s+.*归档", line):
+                    in_archive = True
+                    continue
+                if re.match(r"^##\s+", line):
+                    in_archive = False
+                    continue
+                if in_archive:
+                    continue
+                m = ENTRY_LINK_RE.match(line)
+                if not m:
+                    continue
+                title, raw_target = m.group(1), m.group(2).strip()
+                dest = resolve_local_link(index_path, raw_target)
+                if dest and dest.parent == area_dir and dest.name != "INDEX.md":
+                    if "[已替代]" in title or "[已落地]" in title:
+                        rel_doc = f"{spec.rel_dir}/{dest.name}"
+                        key = (spec.name, rel_doc)
+                        if key not in seen:
+                            seen.add(key)
+                            items.append({
+                                "area": spec.name,
+                                "file": rel_doc,
+                                "reason": f"index title marked {title}",
+                                "suggestedTarget": _suggest_archive_target(spec, dest.name),
+                            })
+
+        for doc_path in sorted(p for p in area_dir.glob("*.md") if p.name != "INDEX.md"):
+            meta = parse_frontmatter(doc_path.read_text(encoding="utf-8-sig"))
+            if meta and meta.get("status", "") in ARCHIVABLE_STATUS:
+                rel_doc = _rel(doc_path, project_root)
+                key = (spec.name, rel_doc)
+                if key not in seen:
+                    seen.add(key)
+                    items.append({
+                        "area": spec.name,
+                        "file": rel_doc,
+                        "reason": f"frontmatter status={meta['status']}",
+                        "suggestedTarget": _suggest_archive_target(spec, doc_path.name),
+                    })
+
+    return items
+
+
+def framework_sync_reminders(project_root: Path, repo_mode: str = "auto") -> list[str]:
+    """In framework mode, remind to sync Books/Fork and repowiki when Assets/TEngine/ is modified."""
+    project_root = Path(project_root).resolve()
+    resolved_mode = detect_repo_mode(project_root, repo_mode)
+    if resolved_mode != "framework":
+        return []
+    vcs, _vcs_root = detect_vcs(project_root)
+    changed: list[str] = []
+    try:
+        if vcs == "git":
+            proc = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "status", "--porcelain", "--", "Assets/TEngine"],
+                cwd=project_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            if proc.returncode == 0:
+                changed = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+        elif vcs == "svn":
+            proc = subprocess.run(
+                ["svn", "status", "Assets/TEngine"],
+                cwd=project_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=10,
+            )
+            if proc.returncode == 0:
+                changed = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+    except (OSError, subprocess.SubprocessError):
+        return []
+
+    if not changed:
+        return []
+    return [
+        f"Framework core Assets/TEngine/ has {len(changed)} modified item(s); verify sync with ../Books/Fork/, ../Books/Fork/CHANGELOG.md, and repowiki/."
+    ]
+
+
+def audit(
+    project_root: Path,
+    strict: bool = False,
+    *,
+    include_wiki: bool = False,
+    archive_candidates_only: bool = False,
+    repo_mode: str = "auto",
+) -> dict:
     """Audit conversation-summaries and code-research. Raises WorkflowError on hard errors."""
     project_root = Path(project_root).resolve()
+    if archive_candidates_only:
+        candidates = collect_archive_candidates(project_root)
+        return {
+            "mode": "archive-candidates",
+            "count": len(candidates),
+            "candidates": candidates,
+        }
+
     area_reports = [_audit_area(project_root, spec) for spec in AREAS]
     all_errors = [err for rep in area_reports for err in rep["errors"]]
     all_warnings = [warn for rep in area_reports for warn in rep["warnings"]]
     all_candidates = [cand for rep in area_reports for cand in rep["archiveCandidates"]]
+    candidate_details = collect_archive_candidates(project_root)
+    reminders = framework_sync_reminders(project_root, repo_mode=repo_mode)
+
+    wiki_report = None
+    if include_wiki:
+        try:
+            wiki_report = audit_wiki(project_root, strict=False)
+        except WorkflowError as exc:
+            wiki_report = exc.details or {"errors": [str(exc)], "warnings": []}
+            all_errors.extend(wiki_report.get("errors", []))
+        if wiki_report:
+            all_warnings.extend(wiki_report.get("warnings", []))
 
     summary = {
         "areas": {
@@ -325,13 +560,24 @@ def audit(project_root: Path, strict: bool = False) -> dict:
         "errors": all_errors,
         "warnings": all_warnings,
         "archiveCandidates": all_candidates,
+        "archiveCandidateDetails": candidate_details,
+        "frameworkSyncReminders": reminders,
     }
+    if wiki_report is not None:
+        summary["wiki"] = {
+            "pageCount": wiki_report.get("pageCount", 0),
+            "reachableCount": wiki_report.get("reachableCount", 0),
+            "orphanCount": len(wiki_report.get("orphanPages", [])),
+            "errorCount": len(wiki_report.get("errors", [])),
+            "warningCount": len(wiki_report.get("warnings", [])),
+        }
 
     if all_errors:
-        raise WorkflowError("Summary docs audit failed:\n- " + "\n- ".join(all_errors))
+        raise WorkflowError("Summary docs audit failed:\n- " + "\n- ".join(all_errors), details=summary)
     if strict and all_warnings:
         raise WorkflowError(
             "Summary docs audit failed in strict mode (warnings present):\n- "
-            + "\n- ".join(all_warnings)
+            + "\n- ".join(all_warnings),
+            details=summary,
         )
     return summary

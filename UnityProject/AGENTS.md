@@ -68,12 +68,16 @@
 
 | 子命令 | 用途 |
 |---|---|
-| `doctor` / `check` | 环境预检 / 结构、总结文档体检与离线测试 |
-| `docs-audit` | 总结与研究报告索引一致性、体积与规范体检（零外部依赖，可加 `--strict`） |
+| `doctor` / `check` | 环境与后端预检（支持 `--repo-mode auto\|framework\|project`、Unity 2022.3 batchmode）/ 结构、文档体检与离线单元测试 |
+| `docs-audit` / `wiki-audit` | 总结与研究报告索引体检（支持 `--strict`、`--include-wiki`、`--archive-candidates`）/ RepoWiki 断链与孤儿页检查 |
+| `code-audit` / `config-audit` / `asset-audit` | 零依赖离线静态体检：C#/asmdef 规范、YooAsset/UpdateSetting/运行时配置与生成漂移、`.meta`/GUID/Missing Script 与 UI Prefab 健康度 |
+| `preflight` / `commit-check` | 按 Git/SVN 变更路由的最小必跑验证（支持 `--staged`/`--base`）/ 提交前敏感信息、临时脚本、`.cs` BOM/CRLF 与提交信息规范检查 |
+| `release` / `codegen` | 受控发版预检/打包/产物体积对比（`preflight`/`preview`/`apply`/`diff`，经 `CLIBridge`）与无头代码生成（`databinding`/`scene-enum`/`aot`/`hotfix-dll`，均须 `preview → approve → apply`） |
+| `clean-runs` | 清理历史 `.codex/runs/` 运行记录（默认保留最近 30 次与 14 天，保护审批凭证，支持 `--dry-run`） |
 | `verify --profile docs` | 文档检查（含 `docs-audit`），不连接 Editor |
-| `verify --profile code` | docs + 完整解决方案构建 |
-| `verify --profile unity` | Editor 编译、指定资源及明确测试集 |
-| `verify --profile full` | 全部验证，另含 Luban 导出与浏览器回归；本项目默认不使用，不能为通过而擅自启用 Luban |
+| `verify --profile code` | docs + `code-audit` + `config-audit` + 完整解决方案构建 |
+| `verify --profile unity` | Editor 编译、指定资源及明确测试集（Unity 2022.3 自动走无头 batchmode，发现 `Temp/UnityLockfile` 即阻塞） |
+| `verify --profile full` | 全部验证；Luban 默认跳过，仅传 `--with-luban` 时运行，不得为通过而擅自启用 Luban |
 
 - C# / 资源变更须有 .NET 及相关 Unity 验证证据；纯文档 / Python 不必启动 Unity。Editor 断开、忙、多实例或零用例不能算通过；缺依赖或能力时报告阻塞及待验项，不降级宣称验收完成。
 - Pipeline 描述文件含鉴权信息，不得输出到日志、提交或分享；不得连接本机其他工程替代验证。
