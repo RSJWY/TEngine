@@ -462,7 +462,7 @@ Editor 模拟模式（`EditorSimulateMode`）不经过真实构建清单，清�
 
 ### 注意事项
 
-- 一键构建安装包仍要求 Windows Player 输出为 `Releases/Windows/build`，可用路径旁「规范化路径」纠正。
+- 一键构建安装包不再强制 Windows Player 使用默认路径：按配置解析 exe 与构建目录，并把生成 iss 的 `[Files] Source` 同步到实际路径（默认路径仍写 `build\*`）；构建目标不是 Windows 时回退默认 Windows 路径。平台不符或前置构建失败时，拦截信息同时输出到 Console。
 - 手填的绝对路径（`Path.IsPathRooted`）保持原样使用，不做转换。
 
 ### 关键文件

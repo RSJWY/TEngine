@@ -2,6 +2,10 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-22
+
+- 打包窗口「构建 AssetBundle + Player + 安装包」不再强制 Player 输出为默认路径：按配置的 Player 输出路径解析 exe 并校验构建目录，同时改写生成 iss 的 `[Files] Source` 指向实际目录（默认路径仍写 `build\*`）；构建目标不是 Windows 时回退默认 Windows Player 路径。前置构建/平台拦截信息同时输出到 Console。
+
 ## 2026-12-20
 
 - BuildCLI 对齐打包窗口新增能力：增加单包修复发布、Linux debkit 安装包动作、安装包输出目录配置、iss 配置字段映射和 PerPackage 版本初始化；同步更新 release CLI 动作校验。详见 [resource-build.md](resource-build.md)。

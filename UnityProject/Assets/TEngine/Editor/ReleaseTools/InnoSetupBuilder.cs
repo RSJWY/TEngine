@@ -113,6 +113,28 @@ namespace TEngine
             return configs;
         }
         public static string PlayerBuildDir => Path.Combine(WindowsDir, "build");
+
+        /// <summary>
+        /// 解析安装包要打包的 Player 输出文件绝对路径。
+        /// 构建目标与安装包平台一致时沿用配置的 Player 输出路径（支持自定义目录与文件名），
+        /// 否则回退该平台默认路径。
+        /// </summary>
+        public static string ResolvePlayerOutputPath(BuildConfig buildConfig, BuildTarget installerPlatform = BuildTarget.StandaloneWindows64)
+        {
+            var path = buildConfig != null &&
+                       buildConfig.BuildTarget == installerPlatform &&
+                       !string.IsNullOrWhiteSpace(buildConfig.PlayerOutputPath)
+                ? buildConfig.PlayerOutputPath
+                : BuildConfig.GetDefaultPlayerOutputPath(installerPlatform);
+
+            if (Path.IsPathRooted(path))
+            {
+                return Path.GetFullPath(path);
+            }
+
+            return Path.GetFullPath(Path.Combine(Application.dataPath, "..", path));
+        }
+
         /// <summary>安装包输出目录（历史默认：Releases/Windows/setup）。平台化输出请用 ResolveInstallerOutputDir。</summary>
         public static string InstallerOutputDir => Path.Combine(WindowsDir, "setup");
 
@@ -183,13 +205,23 @@ namespace TEngine
             // 安装包输出目录：未配置 InstallerOutputRoot 时沿用历史 Releases/Windows/setup
             var outputDir = ResolveInstallerOutputDir(buildConfig);
 
+            // Player 输出路径以面板/CLI 配置为准；exe 名跟着实际输出文件走
+            var playerOutputPath = ResolvePlayerOutputPath(buildConfig, BuildTarget.StandaloneWindows64);
+            var playerBuildDir = Path.GetDirectoryName(playerOutputPath) ?? PlayerBuildDir;
+            var exeName = Path.GetFileName(playerOutputPath);
+            if (!string.IsNullOrWhiteSpace(exeName))
+            {
+                config.ExeName = exeName;
+            }
+
             var sw = Stopwatch.StartNew();
             try
             {
                 EnsureGeneratedIss();
                 SyncIssDefines(config);
                 SyncIssOutputDir(outputDir);
-                ValidatePlayerBuild(config.ExeName);
+                SyncIssPlayerSourceDir(playerBuildDir);
+                ValidatePlayerBuild(exeName, playerBuildDir);
                 Directory.CreateDirectory(outputDir);
                 Debug.Log("[InnoSetup] 开始编译安装包...");
                 EditorUtility.DisplayProgressBar("一键出安装包", "Inno Setup 安装包编译中...", 0.9f);
@@ -235,29 +267,77 @@ namespace TEngine
             File.WriteAllText(GeneratedIssPath, content, new UTF8Encoding(false));
         }
 
+        /// <summary>
+        /// 把生成脚本 [Files] 段的 Player 构建源目录改写为实际输出目录的相对路径；
+        /// 等于默认 Releases/Windows/build 时仍写 "build\*"，保持脚本可读且可移植。
+        /// </summary>
+        public static void SyncIssPlayerSourceDir(string playerBuildDir)
+        {
+            if (!File.Exists(GeneratedIssPath))
+            {
+                return;
+            }
+
+            var targetDir = string.IsNullOrWhiteSpace(playerBuildDir) ? PlayerBuildDir : playerBuildDir;
+            var defaultDir = PlayerBuildDir;
+            bool isDefault = string.Equals(
+                Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(defaultDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+
+            string sourceValue;
+            if (isDefault)
+            {
+                sourceValue = "build\\*";
+            }
+            else
+            {
+                string relative = Path.GetRelativePath(WindowsDir, Path.GetFullPath(targetDir));
+                string dirText = Path.IsPathRooted(relative) ? Path.GetFullPath(targetDir) : relative;
+                sourceValue = dirText.Replace('/', '\\').TrimEnd('\\') + "\\*";
+            }
+
+            var content = File.ReadAllText(GeneratedIssPath);
+            var pattern = @"(?m)^(\s*Source:\s*"")[^""]*(""[^\r\n]*DestDir:\s*""\{app\}""[^\r\n]*recursesubdirs[^\r\n]*)(?=\r?$)";
+            if (!Regex.IsMatch(content, pattern))
+            {
+                return;
+            }
+
+            content = Regex.Replace(content, pattern, m => m.Groups[1].Value + sourceValue + m.Groups[2].Value);
+            File.WriteAllText(GeneratedIssPath, content, new UTF8Encoding(false));
+        }
+
         public static void ValidatePlayerBuild(string exeName)
         {
-            if (!Directory.Exists(PlayerBuildDir))
-                throw new DirectoryNotFoundException($"未找到 Windows Player 构建目录：{PlayerBuildDir}\n请先构建 Windows Player。");
-            if (Directory.GetFileSystemEntries(PlayerBuildDir).Length == 0)
-                throw new Exception($"Windows Player 构建目录为空：{PlayerBuildDir}\n请先构建 Windows Player。");
+            ValidatePlayerBuild(exeName, PlayerBuildDir);
+        }
+
+        public static void ValidatePlayerBuild(string exeName, string playerBuildDir)
+        {
+            if (string.IsNullOrWhiteSpace(playerBuildDir))
+                playerBuildDir = PlayerBuildDir;
+            if (!Directory.Exists(playerBuildDir))
+                throw new DirectoryNotFoundException($"未找到 Windows Player 构建目录：{playerBuildDir}\n请先构建 Windows Player。");
+            if (Directory.GetFileSystemEntries(playerBuildDir).Length == 0)
+                throw new Exception($"Windows Player 构建目录为空：{playerBuildDir}\n请先构建 Windows Player。");
             if (string.IsNullOrWhiteSpace(exeName))
                 throw new Exception("未配置主程序 EXE 文件名，无法校验安装包输入。");
-            var exePath = Path.Combine(PlayerBuildDir, exeName);
+            var exePath = Path.Combine(playerBuildDir, exeName);
             if (!File.Exists(exePath))
                 throw new FileNotFoundException($"未找到主程序 EXE：{exePath}\n请确认 Player 输出目录与安装包配置一致。", exePath);
-            ValidateUnshippableFoldersExcluded();
+            ValidateUnshippableFoldersExcluded(playerBuildDir);
         }
 
         /// <summary>
         /// 校验构建目录中的 Unity 不可发布目录（IL2CPP 增量缓存备份 / Burst 调试信息）已被生成的 iss 脚本排除。
         /// 这些目录体积大且不可随包发布，未排除时会被 <c>Source: "build\*"</c> 原样打进安装包。
         /// </summary>
-        private static void ValidateUnshippableFoldersExcluded()
+        private static void ValidateUnshippableFoldersExcluded(string playerBuildDir)
         {
             foreach (var suffix in UnshippableDirectorySuffixes)
             {
-                var unshippableDirs = Directory.GetDirectories(PlayerBuildDir, "*" + suffix, SearchOption.TopDirectoryOnly);
+                var unshippableDirs = Directory.GetDirectories(playerBuildDir, "*" + suffix, SearchOption.TopDirectoryOnly);
                 if (unshippableDirs.Length <= 0)
                 {
                     continue;

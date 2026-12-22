@@ -782,7 +782,7 @@ namespace TEngine
         [MultiLineProperty(2)]
         [ShowIf(nameof(IsInstallerEnabled))]
         private string InstallerOutputPreview =>
-            $"主程序产物：{InnoSetupBuilder.PlayerBuildDir}\n安装包输出：{InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig())}";
+            $"主程序产物：{Path.GetDirectoryName(InnoSetupBuilder.ResolvePlayerOutputPath(CreateConfig(), BuildTarget.StandaloneWindows64))}\n安装包输出：{InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig())}";
 
         [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/ISCC 编译")]
@@ -1583,12 +1583,11 @@ namespace TEngine
         {
             SaveSettings();
             var config = CreateConfig();
-            var expectedPlayerPath = Path.GetFullPath(BuildConfig.GetDefaultPlayerOutputPath(BuildTarget.StandaloneWindows64));
-            var actualPlayerPath = Path.GetFullPath(ToAbsolutePath(config.PlayerOutputPath));
-            if (config.BuildTarget != BuildTarget.StandaloneWindows64 ||
-                !actualPlayerPath.Equals(expectedPlayerPath, StringComparison.OrdinalIgnoreCase))
+            if (config.BuildTarget != BuildTarget.StandaloneWindows64)
             {
-                AddLog($"[中断] 一键构建安装包要求 Windows Player 输出到：{expectedPlayerPath}\n当前输出：{actualPlayerPath}\n可点击 Player 输出路径旁的\"规范化路径\"后再试。");
+                const string message = "一键构建安装包要求先在「快速构建」把目标平台切到 StandaloneWindows64。";
+                AddLog($"[中断] {message}");
+                Debug.LogWarning($"[BuildPipeline] {message}");
                 Repaint();
                 return;
             }
@@ -1596,7 +1595,9 @@ namespace TEngine
             ExecuteBuild(true, null);
             if (_lastBuildFailed)
             {
-                AddLog("[中断] 前置构建失败,已跳过安装包构建。请修复后重试。");
+                const string message = "前置构建失败,已跳过安装包构建。请修复后重试。";
+                AddLog($"[中断] {message}");
+                Debug.LogWarning($"[BuildPipeline] {message}");
                 Repaint();
                 return;
             }
@@ -2139,9 +2140,8 @@ namespace TEngine
                 // 串联构建时,前置 ExecuteBuild 已移除日志监听,此处重新挂载以捕获 InnoSetup 阶段日志
                 Application.logMessageReceived += OnBuildLogReceived;
 
-                // exe 名取自 PlayerSettings.productName,与 Player 产物命名一致
-                var exeName = BuildConfig.GetDefaultPlayerOutputPath(config.InstallerPlatform);
-                exeName = Path.GetFileName(exeName);
+                // exe 名取自实际 Player 输出路径（构建目标与安装包平台一致时支持自定义路径/文件名）
+                var exeName = Path.GetFileName(InnoSetupBuilder.ResolvePlayerOutputPath(config, config.InstallerPlatform));
 
                 // 水印为空时回退用发布者,保证向导左下角有文字
                 var watermark = string.IsNullOrWhiteSpace(config.InstallerWatermark)
