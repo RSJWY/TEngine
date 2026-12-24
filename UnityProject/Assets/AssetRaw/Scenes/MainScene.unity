@@ -264,8 +264,6 @@ MonoBehaviour:
   location: Cube
   alignMode: 0
   registerKey: Cube
-  prefabGuid: 
-  prefabReference: {fileID: 0}
 --- !u!1 &683490149
 GameObject:
   m_ObjectHideFlags: 0
@@ -296,7 +294,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   batchSize: 3
-  initMode: 1
+  initMode: 5
 --- !u!4 &683490151
 Transform:
   m_ObjectHideFlags: 0

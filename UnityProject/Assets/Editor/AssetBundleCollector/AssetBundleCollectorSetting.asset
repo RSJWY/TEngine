@@ -46,7 +46,7 @@ MonoBehaviour:
       - CollectPath: Assets/AssetRaw/Audios
         CollectorGUID: 8ef7a411b66e70f4cb65c2233c9a0868
         CollectorType: 0
-        AddressRuleName: AddressByFileName
+        AddressRuleName: AddressByGroupAndFileName
         PackRuleName: PackDirectory
         FilterRuleName: CollectAll
         AssetTags: 
@@ -59,7 +59,7 @@ MonoBehaviour:
       - CollectPath: Assets/AssetRaw/Configs
         CollectorGUID: dd2928019aef34248af368b99bc53bea
         CollectorType: 0
-        AddressRuleName: AddressByFileName
+        AddressRuleName: AddressByGroupAndFileName
         PackRuleName: PackDirectory
         FilterRuleName: CollectAll
         AssetTags: 
@@ -72,7 +72,7 @@ MonoBehaviour:
       - CollectPath: Assets/AssetRaw/Effects
         CollectorGUID: 0fe175e1e1bd49a4ca71e66b6a9b7237
         CollectorType: 0
-        AddressRuleName: AddressByFileName
+        AddressRuleName: AddressByGroupAndFileName
         PackRuleName: PackDirectory
         FilterRuleName: CollectAll
         AssetTags: 
@@ -85,8 +85,8 @@ MonoBehaviour:
       - CollectPath: Assets/AssetRaw/Fonts
         CollectorGUID: 2473375c9ee163a4b861278b38091455
         CollectorType: 0
-        AddressRuleName: AddressByFileName
-        PackRuleName: PackDirectory
+        AddressRuleName: AddressByGroupAndFileName
+        PackRuleName: PackSeparately
         FilterRuleName: CollectAll
         AssetTags: 
         UserData: 
@@ -98,7 +98,7 @@ MonoBehaviour:
       - CollectPath: Assets/AssetRaw/Materials
         CollectorGUID: 228b1547e7065d546ad0bf215fd6a276
         CollectorType: 0
-        AddressRuleName: AddressByFileName
+        AddressRuleName: AddressByGroupAndFileName
         PackRuleName: PackDirectory
         FilterRuleName: CollectAll
         AssetTags: 
@@ -138,7 +138,7 @@ MonoBehaviour:
         CollectorGUID: 27e87d83814156648b58f380b834e046
         CollectorType: 0
         AddressRuleName: AddressByFileName
-        PackRuleName: PackSeparately
+        PackRuleName: PackDirectory
         FilterRuleName: CollectAll
         AssetTags: 
         UserData: 
@@ -170,7 +170,7 @@ MonoBehaviour:
       Collectors:
       - CollectPath: Assets/AssetRaw/Reference/ReferenceActor
         CollectorGUID: 760f3ac60d126ae4c8c0a1b237b8988d
-        CollectorType: 1
+        CollectorType: 2
         AddressRuleName: AddressDisable
         PackRuleName: PackTopDirectory
         FilterRuleName: CollectAll
@@ -178,10 +178,23 @@ MonoBehaviour:
         UserData: 
       - CollectPath: Assets/AssetRaw/Reference/ReferenceMaterials
         CollectorGUID: df2c3211b1b157047bbf3bf75acfb336
-        CollectorType: 1
+        CollectorType: 2
         AddressRuleName: AddressDisable
         PackRuleName: PackTopDirectory
         FilterRuleName: CollectAll
+        AssetTags: 
+        UserData: 
+    - GroupName: Shader
+      GroupDesc: 
+      AssetTags: 
+      ActiveRuleName: EnableGroup
+      Collectors:
+      - CollectPath: Assets/AssetRaw/Shaders
+        CollectorGUID: 2a4bceb84ed685447ace957f497eb810
+        CollectorType: 1
+        AddressRuleName: AddressDisable
+        PackRuleName: PackGroup
+        FilterRuleName: CollectShader
         AssetTags: 
         UserData: 
   - PackageName: CodePackage
@@ -242,7 +255,7 @@ MonoBehaviour:
         CollectorType: 0
         AddressRuleName: AddressByFileName
         PackRuleName: PackGroup
-        FilterRuleName: CollectAll
+        FilterRuleName: CollectBytesOnly
         AssetTags: 
         UserData: 
   - PackageName: RawFilePackage
@@ -263,7 +276,7 @@ MonoBehaviour:
         CollectorGUID: efbaf2f0272a01c47a0f6cef4a3fb617
         CollectorType: 0
         AddressRuleName: AddressByFileName
-        PackRuleName: PackDirectory
+        PackRuleName: PackRawFile
         FilterRuleName: CollectAll
         AssetTags: 
         UserData: 

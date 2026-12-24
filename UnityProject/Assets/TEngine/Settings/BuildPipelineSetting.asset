@@ -16,7 +16,7 @@ MonoBehaviour:
   BuildTarget: 19
   BuildPipeline: 2
   CompressOption: 2
-  PackageVersion: 2026-09-26-424
+  PackageVersion: 2026-12-05-1395
   PackageVersionMode: 0
   OutputRoot: ./Releases/Bundles/
   EnablePublishCopy: 1
@@ -35,11 +35,37 @@ MonoBehaviour:
   BuildHotFixDll: 1
   BuildPlayer: 1
   PlayerOutputPath: .\Releases\Windows\build\hotUnitydemo.exe
+  CleanPlayerOutputDirectory: 1
   BuildInstaller: 1
-  InstallerPlatform: 19
+  InstallerPlatform: 24
   IsccPath: 
   InstallerAppName: hotUnitydemo
   InstallerAppEnglishName: hotUnitydemo
   InstallerPublisher: DefaultCompany
   InstallerPassword: 
-  InstallerWatermark: 
+  InstallerWatermark: DefaultCompany
+  InstallerIssScript: setup.iss
+  InstallerOutputRoot: ./Releases/Installer/
+  InstallerPlatformSubfolder: 1
+  DebkitAppTitle: My Application
+  DebkitPackageName: my-application
+  DebkitExecutable: MyApplication.x86_64
+  DebkitLogo: logo.jpg
+  DebkitInstallDir: /opt/my-application
+  DebkitSourceDir: /path/to/your/linux/build
+  DebkitQualityDefault: none
+  DebkitGraphicsDefault: none
+  DebkitAutostart: yes
+  DebkitAutostartDelay: 3
+  DebkitCreateDesktopIcon: yes
+  DebkitCompress: auto
+  DebkitCompressLevel: 6
+  DebkitDepends: libc6, libstdc++6, libgl1 | libgl1-mesa-glx, libglu1-mesa | libglu1,
+    libx11-6, libxext6, libxfixes3, libxcursor1, libxrandr2, libxinerama1, libxi6,
+    libasound2 | libasound2t64, libpulse0, libgtk-3-0 | libgtk-3-0t64
+  DebkitExtraArgs: 
+  DebkitWritableDirs: 
+  DebkitExclude: 
+  DebkitCategories: Utility;
+  DebkitConfFile: example.conf
+  DebkitWslDistro: 

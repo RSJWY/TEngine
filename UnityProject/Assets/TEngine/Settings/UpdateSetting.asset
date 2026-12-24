@@ -14,7 +14,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   projectName: hotUnitydemo
   companyName: DefaultCompany
-  version: 1.0
+  version: 1.1
   GeneratePdb: 1
   HotUpdateAssemblies:
   - GameProto.dll

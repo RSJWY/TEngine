@@ -5,6 +5,9 @@ EditorUserSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 4
   m_ConfigSettings:
+    ACCEPTED_ODIN_3_0_PERSONAL_EULA:
+      value: 17434103
+      flags: 0
     RecentlyUsedSceneGuid-0:
       value: 550402515407580d0b0c582744715b44104f412f287e23352e284e65b2b6643c
       flags: 0
