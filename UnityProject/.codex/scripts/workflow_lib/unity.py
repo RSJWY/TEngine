@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+import shutil
 import time
+import xml.etree.ElementTree as ET
 
 from .core import WorkflowError, blocked, consume_approval, digest, make_plan
 
@@ -319,3 +322,297 @@ class Unity:
                 raise WorkflowError("Player build did not succeed.")
             return final
         return result
+
+
+def has_unity_lockfile(project: Path) -> bool:
+    return (Path(project) / "Temp" / "UnityLockfile").exists()
+
+
+def detect_unity_backend(context) -> str:
+    major = getattr(context, "unity_major", None)
+    pkg = context.project / "Packages" / "com.unity.pipeline" / "package.json"
+    if major is not None and major >= 6000 and context.cli.is_file() and pkg.is_file():
+        return "pipeline"
+    return "batchmode"
+
+
+def _unity_hub_candidates(version: str | None) -> list[Path]:
+    candidates: list[Path] = []
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            hub_dir = Path(appdata) / "UnityHub"
+            editors_v2 = hub_dir / "editors-v2.json"
+            if editors_v2.is_file():
+                try:
+                    data = json.loads(editors_v2.read_text(encoding="utf-8-sig"))
+                    for item in data.get("data", []):
+                        if not isinstance(item, dict):
+                            continue
+                        if version and item.get("version") != version:
+                            continue
+                        locs = item.get("location") or []
+                        if isinstance(locs, str):
+                            locs = [locs]
+                        for loc in locs:
+                            candidates.append(Path(loc))
+                except (OSError, ValueError):
+                    pass
+            secondary = hub_dir / "secondaryInstallPath.json"
+            if secondary.is_file() and version:
+                try:
+                    base = json.loads(secondary.read_text(encoding="utf-8-sig"))
+                    if isinstance(base, str) and base.strip():
+                        candidates.append(Path(base) / version / "Editor" / "Unity.exe")
+                except (OSError, ValueError):
+                    pass
+        if version:
+            for root in (
+                Path("C:/Program Files/Unity/Hub/Editor"),
+                Path("D:/Program Files/Unity/Hub/Editor"),
+                Path("E:/Program Files/Unity/Hub/Editor"),
+                Path("C:/Unity/Hub/Editor"),
+                Path("D:/Unity/Hub/Editor"),
+                Path("E:/Unity/Hub/Editor"),
+                Path("E:/Unity/Editor"),
+            ):
+                candidates.append(root / version / "Editor" / "Unity.exe")
+        candidates.append(Path("C:/Program Files/Unity/Editor/Unity.exe"))
+    else:
+        if version:
+            candidates.append(Path("/Applications/Unity/Hub/Editor") / version / "Unity.app/Contents/MacOS/Unity")
+            candidates.append(Path.home() / "Unity/Hub/Editor" / version / "Editor/Unity")
+            candidates.append(Path("/opt/unity/editor") / version / "Editor/Unity")
+    return candidates
+
+
+def find_unity_executable(context) -> Path | None:
+    override = getattr(context, "unity_exe_override", None)
+    if override is not None:
+        override_path = Path(override)
+        if not override_path.is_file():
+            blocked(f"Explicit --unity-exe does not exist: {override_path}")
+        return override_path
+
+    env_exe = os.environ.get("UNITY_EDITOR_EXE", "").strip()
+    if env_exe:
+        env_path = Path(env_exe)
+        if env_path.is_file():
+            return env_path
+
+    version = getattr(context, "unity_version", None)
+    for candidate in _unity_hub_candidates(version):
+        if candidate.is_file():
+            return candidate
+
+    for name in ("Unity.exe", "Unity"):
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
+
+
+def parse_nunit_xml(xml_path: Path) -> dict:
+    xml_path = Path(xml_path)
+    if not xml_path.is_file():
+        raise WorkflowError(f"NUnit test results XML not found: {xml_path}")
+    try:
+        root = ET.parse(xml_path).getroot()
+    except (OSError, ET.ParseError) as exc:
+        raise WorkflowError(f"Cannot parse NUnit XML {xml_path}: {exc}") from exc
+
+    results = []
+    counts = {"passed": 0, "failed": 0, "skipped": 0, "inconclusive": 0}
+    status_map = {
+        "passed": "passed",
+        "failed": "failed",
+        "skipped": "skipped",
+        "inconclusive": "inconclusive",
+    }
+
+    for case in root.iter("test-case"):
+        full_name = case.get("fullname") or case.get("name") or ""
+        raw_result = (case.get("result") or "").strip().lower()
+        status = status_map.get(raw_result)
+        if status is None:
+            raise WorkflowError(f"Unknown NUnit test-case outcome {raw_result!r} for {full_name!r}.")
+        counts[status] += 1
+        message = ""
+        failure_msg = case.find("./failure/message")
+        reason_msg = case.find("./reason/message")
+        if failure_msg is not None and failure_msg.text:
+            message = failure_msg.text.strip()
+        elif reason_msg is not None and reason_msg.text:
+            message = reason_msg.text.strip()
+        results.append({
+            "fullName": full_name,
+            "status": status,
+            "duration": case.get("duration", ""),
+            "message": message,
+        })
+
+    total = len(results)
+    summary = {"total": total, **counts}
+
+    root_total_attr = root.get("total")
+    if root_total_attr is not None:
+        try:
+            root_total = int(root_total_attr)
+        except ValueError as exc:
+            raise WorkflowError(f"Invalid NUnit test-run total attribute: {root_total_attr!r}") from exc
+        if root_total != total:
+            raise WorkflowError(
+                f"NUnit test-run total ({root_total}) disagrees with parsed test-case count ({total})."
+            )
+
+    if total == 0 or summary["passed"] == 0:
+        raise WorkflowError("Zero executed/passed tests, or all tests skipped.")
+    if summary["skipped"] > 0:
+        raise WorkflowError(f"Test run contains {summary['skipped']} skipped test(s); silent skips are rejected.")
+    if summary["failed"] > 0 or summary["inconclusive"] > 0:
+        failed_names = [item["fullName"] for item in results if item["status"] in ("failed", "inconclusive")]
+        raise WorkflowError(
+            f"Tests failed ({summary['failed']}) or inconclusive ({summary['inconclusive']}): "
+            + ", ".join(failed_names[:10])
+        )
+
+    return {"status": "completed", "summary": summary, "results": results}
+
+
+def _tail_log(log_file: Path, max_lines: int = 30) -> str:
+    if not log_file.is_file():
+        return ""
+    try:
+        lines = log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(lines[-max_lines:])
+
+
+class UnityBatchmode:
+    def __init__(self, run, unity_exe: Path | None = None):
+        self.run = run
+        self.context = run.context
+        self._explicit_exe = Path(unity_exe) if unity_exe else None
+
+    def resolve_executable(self) -> Path:
+        exe = self._explicit_exe or find_unity_executable(self.context)
+        if exe is None or not exe.is_file():
+            blocked(
+                f"Matching Unity Editor executable not found (project version: {self.context.unity_version or 'unknown'}). "
+                "Pass --unity-exe or set UNITY_EDITOR_EXE."
+            )
+        return exe
+
+    def ensure_ready(self) -> Path:
+        lockfile = self.context.project / "Temp" / "UnityLockfile"
+        if lockfile.exists():
+            blocked(
+                f"Unity Editor lockfile detected ({lockfile}). Close the active Unity Editor for this project "
+                "before running batchmode; never force-kill or launch a conflicting second Editor."
+            )
+        return self.resolve_executable()
+
+    def build_command(
+        self,
+        extra_args: list[str] | tuple[str, ...],
+        log_file: Path,
+        *,
+        nographics: bool = True,
+        include_quit: bool = True,
+        unity_exe: Path | None = None,
+    ) -> list[str]:
+        exe = unity_exe or self.resolve_executable()
+        args = [str(exe), "-batchmode"]
+        if nographics:
+            args.append("-nographics")
+        if include_quit:
+            args.append("-quit")
+        args.extend(["-projectPath", str(self.context.project), "-logFile", str(log_file)])
+        args.extend(str(a) for a in extra_args)
+        return args
+
+    def execute_method(
+        self,
+        method_name: str,
+        extra_args: list[str] | tuple[str, ...] = (),
+        *,
+        timeout: int = 1800,
+        log_name: str = "unity-batchmode.log",
+        mutating: bool = True,
+        nographics: bool = True,
+    ) -> dict:
+        exe = self.ensure_ready()
+        log_file = self.run.path / log_name
+        cmd = self.build_command(
+            ["-executeMethod", method_name, *extra_args],
+            log_file,
+            nographics=nographics,
+            include_quit=True,
+            unity_exe=exe,
+        )
+        completed = self.run.execute(cmd, timeout=timeout, mutating=mutating)
+        if completed.returncode != 0:
+            tail = _tail_log(log_file)
+            suffix = f"\n--- Unity log tail ---\n{tail}" if tail else ""
+            raise WorkflowError(
+                f"Unity batchmode {method_name} exited with {completed.returncode} (log: {log_file}).{suffix}"
+            )
+        return {"backend": "batchmode", "method": method_name, "exitCode": 0, "logFile": str(log_file)}
+
+    def run_tests(
+        self,
+        mode: str,
+        query: str,
+        filter_type: str = "assembly",
+        timeout: int = 600,
+    ) -> dict:
+        exe = self.ensure_ready()
+        platform_map = {
+            "editor": "EditMode",
+            "editmode": "EditMode",
+            "playmode": "PlayMode",
+        }
+        platform = platform_map.get(mode.lower())
+        if not platform:
+            raise WorkflowError(f"Unsupported test mode: {mode}")
+        if not query or not query.strip():
+            raise WorkflowError("Test filter query must be non-empty.")
+
+        xml_file = self.run.path / f"test-results-{platform}.xml"
+        log_file = self.run.path / f"unity-tests-{platform}.log"
+        extra = ["-runTests", "-testPlatform", platform, "-testResults", str(xml_file)]
+        if filter_type == "assembly":
+            extra.extend(["-assemblyNames", query])
+        elif filter_type == "testName":
+            extra.extend(["-testFilter", query])
+        elif filter_type == "category":
+            extra.extend(["-testCategory", query])
+        else:
+            raise WorkflowError(f"Unsupported test filter type: {filter_type}")
+
+        # Unity exits automatically on -runTests; passing -quit alongside -runTests can exit prematurely.
+        cmd = self.build_command(extra, log_file, nographics=True, include_quit=False, unity_exe=exe)
+        completed = self.run.execute(cmd, timeout=timeout, mutating=False)
+        if not xml_file.is_file():
+            tail = _tail_log(log_file)
+            suffix = f"\n--- Unity log tail ---\n{tail}" if tail else ""
+            raise WorkflowError(
+                f"Unity batchmode tests exited with {completed.returncode} without writing {xml_file}.{suffix}"
+            )
+        parsed = parse_nunit_xml(xml_file)
+        if completed.returncode != 0:
+            raise WorkflowError(
+                f"Unity batchmode tests exited with {completed.returncode} (log: {log_file})."
+            )
+        return {
+            "backend": "batchmode",
+            "mode": mode,
+            "platform": platform,
+            "filter": query,
+            "filterType": filter_type,
+            "logFile": str(log_file),
+            "resultsXml": str(xml_file),
+            "summary": parsed["summary"],
+            "results": parsed["results"],
+        }

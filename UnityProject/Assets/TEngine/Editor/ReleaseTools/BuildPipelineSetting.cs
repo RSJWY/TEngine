@@ -52,11 +52,11 @@ namespace TEngine
         // 打包Player设置（Player 平台统一使用 BuildTarget）
         public bool BuildPlayer;
         public string PlayerOutputPath = "";
+        public bool CleanPlayerOutputDirectory = true;
 
         // InnoSetup 安装包设置（仅 Windows）
         public bool BuildInstaller;
         public BuildTarget InstallerPlatform = BuildTarget.StandaloneWindows64;
-        public string InstallerVersion = "";
         public string IsccPath = "";
         // 应用显示名(中文软件名),回写 MyAppName
         public string InstallerAppName = "";
@@ -68,6 +68,36 @@ namespace TEngine
         public string InstallerPassword = "";
         // 向导水印,回写 BrandWatermark;为空时回退用 InstallerPublisher
         public string InstallerWatermark = "";
+        // 选中的 Inno Setup 脚本(Releases/Windows/<name>.iss);为空回退 setup.iss
+        public string InstallerIssScript = "";
+        // 安装包输出根目录(工程根相对或绝对路径);空表示沿用历史默认 Releases/Windows/setup
+        public string InstallerOutputRoot = BuildConfig.DefaultInstallerOutputRoot;
+        // 是否在输出根目录下按平台分 Windows / Linux 子目录
+        public bool InstallerPlatformSubfolder = true;
+
+        // debkit 安装包设置（Linux；写入 Releases/Linux/appConfigs/<包名>.conf）
+        public string DebkitAppTitle = "";
+        public string DebkitPackageName = "";
+        public string DebkitExecutable = "";
+        public string DebkitLogo = "";
+        public string DebkitInstallDir = "";
+        public string DebkitSourceDir = "";
+        public string DebkitQualityDefault = "none";
+        public string DebkitGraphicsDefault = "none";
+        public string DebkitAutostart = "yes";
+        public string DebkitAutostartDelay = "3";
+        public string DebkitCreateDesktopIcon = "yes";
+        public string DebkitCompress = "auto";
+        public string DebkitCompressLevel = "6";
+        public string DebkitDepends = "";
+        public string DebkitExtraArgs = "";
+        public string DebkitWritableDirs = "";
+        public string DebkitExclude = "";
+        public string DebkitCategories = "Utility;";
+        // 选中的 debkit 构建配置(Releases/Linux/appConfigs/<name>.conf);为空回退 <包名>.conf
+        public string DebkitConfFile = "";
+        // 执行打包用的 WSL 发行版；为空表示默认发行版
+        public string DebkitWslDistro = "";
 
         public void ApplyDefaults()
         {
@@ -94,15 +124,38 @@ namespace TEngine
             BuildHotFixDll = config.BuildHotFixDll;
             BuildPlayer = config.BuildPlayer;
             PlayerOutputPath = config.PlayerOutputPath;
+            CleanPlayerOutputDirectory = config.CleanPlayerOutputDirectory;
             BuildInstaller = config.BuildInstaller;
             InstallerPlatform = config.InstallerPlatform;
-            InstallerVersion = config.InstallerVersion;
             IsccPath = config.IsccPath;
             InstallerAppName = config.InstallerAppName;
             InstallerAppEnglishName = config.InstallerAppEnglishName;
             InstallerPublisher = config.InstallerPublisher;
             InstallerPassword = config.InstallerPassword;
             InstallerWatermark = config.InstallerWatermark;
+            InstallerIssScript = config.InstallerIssScript;
+            InstallerOutputRoot = config.InstallerOutputRoot;
+            InstallerPlatformSubfolder = config.InstallerPlatformSubfolder;
+            DebkitAppTitle = config.DebkitAppTitle;
+            DebkitPackageName = config.DebkitPackageName;
+            DebkitExecutable = config.DebkitExecutable;
+            DebkitLogo = config.DebkitLogo;
+            DebkitInstallDir = config.DebkitInstallDir;
+            DebkitSourceDir = config.DebkitSourceDir;
+            DebkitQualityDefault = config.DebkitQualityDefault;
+            DebkitGraphicsDefault = config.DebkitGraphicsDefault;
+            DebkitAutostart = config.DebkitAutostart;
+            DebkitAutostartDelay = config.DebkitAutostartDelay;
+            DebkitCreateDesktopIcon = config.DebkitCreateDesktopIcon;
+            DebkitCompress = config.DebkitCompress;
+            DebkitWslDistro = config.DebkitWslDistro;
+            DebkitCompressLevel = config.DebkitCompressLevel;
+            DebkitDepends = config.DebkitDepends;
+            DebkitExtraArgs = config.DebkitExtraArgs;
+            DebkitWritableDirs = config.DebkitWritableDirs;
+            DebkitExclude = config.DebkitExclude;
+            DebkitCategories = config.DebkitCategories;
+            DebkitConfFile = config.DebkitConfFile;
         }
 
         /// <summary>

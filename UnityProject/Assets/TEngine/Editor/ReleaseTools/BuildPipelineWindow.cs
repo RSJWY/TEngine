@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Sirenix.OdinInspector;
 using Sirenix.OdinInspector.Editor;
 using Sirenix.Utilities.Editor;
+using TEngine.Editor;
 using UnityEditor;
 using UnityEngine;
 using YooAsset;
@@ -16,7 +17,6 @@ namespace TEngine
     public class BuildPipelineWindow : OdinEditorWindow
     {
         private const string MenuPath = "Build/打包工具窗口";
-        private const string AllBuildPackagesDisplayName = "全部资源包";
         private const string DefaultOutputRoot = "./Releases/Bundles/";
         private const string DefaultPublishRoot = "./Releases/Publish/";
         private const string LegacyOutputRoot = "./Builds/";
@@ -218,7 +218,8 @@ namespace TEngine
         [ReadOnly]
         [LabelText("输出规则")]
         [ShowIf(nameof(IsPublishCopyEnabled))]
-        private string PublishRuleText => $"{_publishRoot}/{PublishPlatformName}/{{资源包名}}";
+        [MultiLineProperty(2)]
+        private string PublishRuleText => $"发布根目录/项目名/平台/版本线/版本号/资源包名（与运行时远端 URL 同构）\n{ReleaseTools.GetPublishPackageDirectory(CreateConfig(), "{资源包名}", "{版本号}")}";
 
         [TabGroup("Pages", "发布与Player")]
         [BoxGroup("Pages/发布与Player/发布整理")]
@@ -341,6 +342,14 @@ namespace TEngine
 
         [TabGroup("Pages", "发布与Player")]
         [BoxGroup("Pages/发布与Player/Player 设置")]
+        [LabelText("构建前清空输出目录")]
+        [Tooltip("构建 Player（含\"仅构建 Player\"）前清空输出目录（如 Releases/Windows/build），避免上一版残留文件混入产物或安装包。iOS/WebGL 等输出为目录的平台清目录本身，其余清输出文件所在目录。")]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private bool _cleanPlayerOutputDirectory = true;
+
+        [TabGroup("Pages", "发布与Player")]
+        [BoxGroup("Pages/发布与Player/Player 设置")]
         [LabelText("输出路径")]
         [InlineButton(nameof(ChoosePlayerOutputPath), "浏览")]
         [InlineButton(nameof(SyncPlayerOutputName), "同步名字")]
@@ -363,23 +372,213 @@ namespace TEngine
         private BuildTarget _installerPlatform = BuildTarget.StandaloneWindows64;
 
         [TabGroup("Pages", "安装包配置")]
-        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        [BoxGroup("Pages/安装包配置/平台选择")]
         [LabelText("构建安装包")]
+        [Tooltip("勾选后参与「构建 AssetBundle + Player + 安装包」一键流程；Windows 走 InnoSetup，Linux 走 debkit（打包需在 WSL 里执行，见下方命令）")]
         [ToggleLeft]
-        [ShowIf(nameof(IsWindowsInstallerPlatform))]
         [OnValueChanged(nameof(OnSettingsChanged))]
         [SerializeField]
         private bool _buildInstaller;
 
+        // 一份配置 = 一份编辑脚本：setup.iss 是唯一模板，编辑/编译的是 setup.<配置名>.iss。
+        // 切换配置时以落盘脚本为准载入面板，构建时再回写同名脚本。
         [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
-        [LabelText("安装包版本")]
-        [Tooltip("对应 setup.iss 的 MyAppVersion，影响安装包文件名；为空则沿用 iss 现有值")]
+        [HorizontalGroup("Pages/安装包配置/InnoSetup 安装包/IssRow")]
+        [LabelText("iss 配置")]
+        [Tooltip("配置名 = 编辑脚本 setup.<配置名>.iss 里的 <配置名>。setup.iss 只作模板，构建只读它、回写 setup.<配置名>.iss（默认配置名 generated）。")]
+        [ValueDropdown(nameof(IssConfigOptions))]
         [ShowIf(nameof(IsInstallerEnabled))]
+        [OnValueChanged(nameof(OnIssScriptChanged))]
+        [SerializeField]
+        private string _installerIssScript = InnoSetupBuilder.DefaultIssConfig;
+
+        private IEnumerable<string> IssConfigOptions => InnoSetupBuilder.ListIssConfigs();
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        [HorizontalGroup("Pages/安装包配置/InnoSetup 安装包/IssRow")]
+        [Button("从模板创建", ButtonSizes.Small)]
+        [Tooltip("填一个配置名，以 setup.iss 为模板生成 setup.<配置名>.iss 并切换过去；同名已存在时只切换、不覆盖")]
+        [ShowIf(nameof(IsInstallerEnabled))]
+        private void CreateIssConfigFromTemplate()
+        {
+            InstallerNameDialog.Show("新建 iss 配置", "配置名", _installerIssScript, name =>
+            {
+                InnoSetupBuilder.SelectIssConfig(name);
+                _installerIssScript = InnoSetupBuilder.ActiveIssConfig;
+                LoadInstallerConfigFromActiveIss();
+
+                try
+                {
+                    InnoSetupBuilder.EnsureGeneratedIss(CreateInstallerIssConfig());
+                    Debug.Log($"[InnoSetup] 已从模板创建/切换配置：{_installerIssScript} -> {InnoSetupBuilder.GeneratedIssPath}");
+                }
+                catch (Exception e)
+                {
+                    Debug.LogWarning($"[InnoSetup] 从模板创建编辑脚本失败：{e.Message}");
+                }
+
+                SaveSettings();
+                Repaint();
+            });
+        }
+
+        private void OnIssScriptChanged()
+        {
+            InnoSetupBuilder.SelectIssConfig(_installerIssScript);
+            LoadInstallerConfigFromActiveIss();
+
+            // 新配置首次选中时立即落地 setup.<配置名>.iss，便于马上编辑（已存在则不动）
+            try
+            {
+                InnoSetupBuilder.EnsureGeneratedIss(CreateInstallerIssConfig());
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[InnoSetup] 初始化编辑脚本失败：{e.Message}");
+            }
+
+            SaveSettings();
+            Repaint();
+        }
+
+        /// <summary>读取当前配置编辑脚本的 #define 回填面板：只覆盖脚本里确实存在的键，未读到的保持原值。</summary>
+        private void LoadInstallerConfigFromActiveIss()
+        {
+            // 以编辑脚本（setup.<配置名>.iss）为准；尚未生成时回退模板
+            var issPath = InnoSetupBuilder.GeneratedIssPath;
+            if (!File.Exists(issPath))
+            {
+                issPath = InnoSetupBuilder.IssPath;
+            }
+
+            if (!File.Exists(issPath))
+            {
+                return;
+            }
+
+            try
+            {
+                var extracted = InnoSetupBuilder.ExtractIssConfig(issPath);
+                if (extracted.AppName != null) _installerAppName = extracted.AppName;
+                if (extracted.AppEnglishName != null) _installerAppEnglishName = extracted.AppEnglishName;
+                if (extracted.Publisher != null) _installerPublisher = extracted.Publisher;
+                if (extracted.Password != null) _installerPassword = extracted.Password;
+                if (extracted.Watermark != null) _installerWatermark = extracted.Watermark;
+                Debug.Log($"[InnoSetup] 已按落盘文件载入脚本参数：{Path.GetFileName(issPath)}");
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"[InnoSetup] 载入脚本参数失败（{Path.GetFileName(issPath)}）：{e.Message}");
+            }
+        }
+
+        // 安装包版本唯一入口：写入 UpdateSetting.Version，并同步 PlayerSettings.bundleVersion（ProjectSettings 的 Version）。
+        // 构建时 setup.iss 的 MyAppVersion 取自同一值，保证「UpdateSetting / ProjectSettings / 安装包」三者一致。
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
+        [LabelText("安装包版本")]
+        [Tooltip("完整版本号（如 1.2.5）。写入 UpdateSetting.Version 并同步到 ProjectSettings 的 Version（PlayerSettings.bundleVersion）；构建时作为 setup.iss 的 MyAppVersion，同时作为清单文件的 App 版本线。")]
         [DelayedProperty]
+        [OnValueChanged(nameof(OnAppVersionChanged))]
+        [SerializeField]
+        private string _appVersion = string.Empty;
+
+        [TabGroup("Pages", "高级")]
+        [FoldoutGroup("Pages/高级/版本号")]
+        [ShowInInspector]
+        [ReadOnly]
+        [LabelText("ProjectSettings 版本")]
+        [Tooltip("ProjectSettings 当前 Version（PlayerSettings.bundleVersion），用于确认与上方是否一致")]
+        private string ProjectSettingsVersionText => PlayerSettings.bundleVersion;
+
+        /// <summary>「从脚本提取」的读取来源。</summary>
+        private enum IssExtractSource
+        {
+            /// <summary>手工维护的模板 Releases/Windows/setup.iss。</summary>
+            Template,
+
+            /// <summary>实际编译脚本 Releases/Windows/setup.generated.iss，可能含手工微调。</summary>
+            Generated,
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        [HorizontalGroup("Pages/安装包配置/InnoSetup 安装包/Extract")]
+        [LabelText("提取来源")]
+        [Tooltip("「从脚本提取」读取哪个 iss 脚本的 #define 值")]
+        [ValueDropdown(nameof(IssExtractSourceOptions))]
+        [ShowIf(nameof(IsInstallerEnabled))]
         [OnValueChanged(nameof(OnSettingsChanged))]
         [SerializeField]
-        private string _installerVersion = string.Empty;
+        private IssExtractSource _issExtractSource = IssExtractSource.Template;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
+        [HorizontalGroup("Pages/安装包配置/InnoSetup 安装包/Extract")]
+        [Button("从脚本提取", ButtonSizes.Small)]
+        [Tooltip("读取 iss 脚本中填写的 #define 值,回填下方配置字段(应用名称/软件英文名/发布者/安装密码/发布者水印)")]
+        [ShowIf(nameof(IsInstallerEnabled))]
+        private void ExtractInstallerConfigFromIss()
+        {
+            var issPath = _issExtractSource == IssExtractSource.Generated
+                ? InnoSetupBuilder.GeneratedIssPath
+                : InnoSetupBuilder.IssPath;
+
+            if (!File.Exists(issPath))
+            {
+                Debug.LogWarning($"[InnoSetup] 脚本不存在，无法提取：{issPath}");
+                return;
+            }
+
+            IssInstallerConfig extracted;
+            var warnings = new List<string>();
+            try
+            {
+                extracted = InnoSetupBuilder.ExtractIssConfig(issPath, warnings);
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                return;
+            }
+
+            foreach (var warning in warnings)
+            {
+                Debug.LogWarning($"[InnoSetup] 提取 {Path.GetFileName(issPath)}：{warning}");
+            }
+
+            // 只覆盖脚本中确实读到的键；未读到的字段保持现有配置不变
+            var preview = new List<string>();
+            AppendExtractChange(preview, "应用名称", _installerAppName, extracted.AppName);
+            AppendExtractChange(preview, "软件英文名", _installerAppEnglishName, extracted.AppEnglishName);
+            AppendExtractChange(preview, "发布者", _installerPublisher, extracted.Publisher);
+            AppendExtractChange(preview, "安装密码", _installerPassword, extracted.Password, true);
+            AppendExtractChange(preview, "发布者水印", _installerWatermark, extracted.Watermark);
+
+            if (preview.Count == 0)
+            {
+                Debug.Log($"[InnoSetup] 已解析 {Path.GetFileName(issPath)}，配置字段无变化。");
+                return;
+            }
+
+            if (!EditorUtility.DisplayDialog("从脚本提取安装包配置",
+                    $"来源：{issPath}\n\n将更新：\n{string.Join("\n", preview)}\n\n是否填充到配置？", "填充", "取消"))
+            {
+                return;
+            }
+
+            if (extracted.AppName != null) _installerAppName = extracted.AppName;
+            if (extracted.AppEnglishName != null) _installerAppEnglishName = extracted.AppEnglishName;
+            if (extracted.Publisher != null) _installerPublisher = extracted.Publisher;
+            if (extracted.Password != null) _installerPassword = extracted.Password;
+            if (extracted.Watermark != null) _installerWatermark = extracted.Watermark;
+
+            OnSettingsChanged();
+            Repaint();
+            Debug.Log($"[InnoSetup] 已从 {Path.GetFileName(issPath)} 提取安装包配置：{string.Join("；", preview)}");
+        }
 
         [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/InnoSetup 安装包")]
@@ -542,6 +741,8 @@ namespace TEngine
             try
             {
                 InnoSetupBuilder.RegenerateGeneratedIss(CreateInstallerIssConfig());
+                // 重新生成会带回模板里的 OutputDir=setup，这里同步成当前配置的输出目录，保证预览与构建一致
+                InnoSetupBuilder.SyncIssOutputDir(InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig()));
                 Debug.Log($"[InnoSetup] 已从模板重新生成：{InnoSetupBuilder.GeneratedIssPath}");
                 Repaint();
             }
@@ -552,6 +753,28 @@ namespace TEngine
         }
 
         [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/安装包输出目录")]
+        [LabelText("输出根目录")]
+        [Tooltip("安装包最终产物根目录；相对路径基于工程根，也可填绝对路径。留空回退历史默认 Releases/Windows/setup。")]
+        [InlineButton(nameof(ChooseInstallerOutputRoot), "浏览")]
+        [InlineButton(nameof(ResetInstallerOutputRoot), "默认值")]
+        [InlineButton(nameof(OpenInstallerOutputRoot), "打开")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _installerOutputRoot = BuildConfig.DefaultInstallerOutputRoot;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/安装包输出目录")]
+        [LabelText("按平台分子目录")]
+        [Tooltip("开启后在输出根目录下再分 Windows / Linux 平台文件夹，避免同机多平台安装包互相覆盖。")]
+        [ToggleLeft]
+        [ShowIf(nameof(IsInstallerOutputRootCustomized))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private bool _installerPlatformSubfolder = true;
+
+        [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/ISCC 编译")]
         [ShowInInspector]
         [ReadOnly]
@@ -559,7 +782,7 @@ namespace TEngine
         [MultiLineProperty(2)]
         [ShowIf(nameof(IsInstallerEnabled))]
         private string InstallerOutputPreview =>
-            $"主程序产物：{InnoSetupBuilder.PlayerBuildDir}\n安装包输出：{InnoSetupBuilder.InstallerOutputDir}";
+            $"主程序产物：{Path.GetDirectoryName(InnoSetupBuilder.ResolvePlayerOutputPath(CreateConfig(), BuildTarget.StandaloneWindows64))}\n安装包输出：{InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig())}";
 
         [TabGroup("Pages", "安装包配置")]
         [BoxGroup("Pages/安装包配置/ISCC 编译")]
@@ -573,6 +796,755 @@ namespace TEngine
             ExecuteBuildInstallerOnly();
         }
 
+        // ============ 安装包配置 / debkit（Linux） ============
+        // debkit 位于 Releases/Linux，本面板只负责把字段写成 appConfigs/<包名>.conf；
+        // 真正的 .deb 打包仍在 WSL 里执行（面板给出可直接粘贴的命令）。
+        // 多份 conf 并存：一份 conf = 一个变体。切换时按落盘文件回填面板。
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/ConfRow")]
+        [LabelText("构建配置")]
+        [Tooltip("Releases/Linux/appConfigs 下可选的 conf。切换后按该文件回填上方字段；写入/回读/打包都作用于这份 conf。")]
+        [ValueDropdown(nameof(DebkitConfOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnDebkitConfChanged))]
+        [SerializeField]
+        private string _debkitConfFile = string.Empty;
+
+        private IEnumerable<string> DebkitConfOptions => DebkitConfig.ListConfFiles();
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/ConfRow")]
+        [Button("从模板创建", ButtonSizes.Small)]
+        [Tooltip("填一个配置名，以 example.conf 的键集为模板、用当前面板字段生成 appConfigs/<配置名>.conf 并切换过去；同名已存在会先确认覆盖")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void CreateDebkitConfFromTemplate()
+        {
+            var defaultName = string.IsNullOrWhiteSpace(_debkitConfFile)
+                ? DebkitConfig.SanitizePackageName(_debkitPackageName) + DebkitConfig.ConfExtension
+                : _debkitConfFile;
+
+            InstallerNameDialog.Show("新建 debkit 配置", "配置名", defaultName, name =>
+            {
+                try
+                {
+                    var path = DebkitConfig.GetConfPathByFile(name);
+                    if (File.Exists(path) &&
+                        !EditorUtility.DisplayDialog("配置已存在",
+                            $"{Path.GetFileName(path)} 已存在，是否用当前面板字段覆盖？", "覆盖", "取消"))
+                    {
+                        return;
+                    }
+
+                    var written = DebkitConfig.WriteConfig(CreateDebkitConfData(), name);
+                    _debkitConfFile = Path.GetFileName(written);
+                    SaveSettings();
+                    Repaint();
+                    Debug.Log($"[debkit] 已从模板创建配置：{written}");
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    AddLog($"[错误] 从模板创建 debkit 配置失败：{e.Message}");
+                    Repaint();
+                }
+            });
+        }
+
+        private void OnDebkitConfChanged()
+        {
+            if (!string.IsNullOrWhiteSpace(_debkitConfFile) &&
+                DebkitConfig.TryReadConfig(DebkitConfig.GetConfPathByFile(_debkitConfFile), out var data))
+            {
+                ApplyDebkitConfData(data);
+                OnSettingsChanged();
+                Debug.Log($"[debkit] 已按落盘文件载入配置：{_debkitConfFile}");
+            }
+
+            SaveSettings();
+            Repaint();
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [ShowInInspector]
+        [ReadOnly]
+        [LabelText("工具状态")]
+        [MultiLineProperty(4)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private string DebkitStatusText
+        {
+            get
+            {
+                var scriptState = DebkitConfig.ScriptExists
+                    ? "已找到 debkit.sh"
+                    : "缺少 debkit.sh（请确认 Releases/Linux 下的工具目录完整）";
+                var confPath = DebkitConfig.GetConfPath(_debkitPackageName);
+                var confState = File.Exists(confPath) ? "配置已存在" : "配置尚未生成";
+                return $"{scriptState}\n工具目录：{DebkitConfig.ToolDir}\n配置文件：{confPath}（{confState}）";
+            }
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/WSL")]
+        [LabelText("WSL 发行版")]
+        [Tooltip("打包在哪个 WSL 发行版里执行（即 wsl.exe -d 的参数）；默认发行版 = wsl.exe 不加 -d 时用的那个")]
+        [ValueDropdown(nameof(DebkitWslDistroOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitWslDistro = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/WSL")]
+        [Button("刷新列表", ButtonSizes.Small)]
+        [Tooltip("重新执行 wsl.exe -l -v（新增 / 卸载发行版之后用）")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void RefreshWslDistros()
+        {
+            DebkitConfig.InvalidateWslCache();
+            var distros = DebkitConfig.ListWslDistros(true);
+            if (distros.Count > 0)
+            {
+                AddLog($"[debkit] 检测到 {distros.Count} 个 WSL 发行版：{string.Join("、", distros.Select(item => item.DisplayName))}");
+            }
+            else
+            {
+                AddLog($"[debkit] 未检测到 WSL 发行版：{DebkitConfig.WslListError}");
+            }
+
+            Repaint();
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [ShowInInspector]
+        [ReadOnly]
+        [LabelText("WSL 环境")]
+        [MultiLineProperty(2)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private string DebkitWslText
+        {
+            get
+            {
+                var distros = DebkitConfig.ListWslDistros();
+                if (distros.Count <= 0)
+                {
+                    var reason = string.IsNullOrEmpty(DebkitConfig.WslListError)
+                        ? "未安装 WSL 或还没有创建发行版"
+                        : DebkitConfig.WslListError;
+                    return "WSL：" + reason;
+                }
+
+                var names = string.Join("、", distros.Select(item => item.DisplayName));
+                var current = string.IsNullOrWhiteSpace(_debkitWslDistro) ? "默认发行版" : _debkitWslDistro;
+                return $"WSL 发行版：{names}\n当前选择：{current}";
+            }
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [LabelText("应用名称")]
+        [Tooltip("回写 APP_TITLE；显示在桌面图标与开始菜单里，可中文")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitAppTitle = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [LabelText("包名")]
+        [Tooltip("回写 PKG_NAME；Debian 包名规范：全小写，仅 a-z 0-9 . + -，同时是启动命令名")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitPackageName = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [LabelText("主可执行文件")]
+        [Tooltip("回写 EXECUTABLE；源目录里的主程序文件名，默认取 Linux Player 产物名")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitExecutable = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [LabelText("图标源图")]
+        [Tooltip("回写 LOGO；相对打包源目录的图片名（方形、四角纯白底效果最好，会自动去白底并生成 8 种尺寸）")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitLogo = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [LabelText("安装目录")]
+        [Tooltip("回写 INSTALL_DIR；留空则用 /opt/<包名>")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitInstallDir = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/运行时开关")]
+        [LabelText("默认画质")]
+        [Tooltip("回写 QUALITY_DEFAULT；数字索引，顺序同 Project Settings > Quality；none 表示不写明由程序决定")]
+        [ValueDropdown(nameof(DebkitQualityOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitQualityDefault = "none";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/运行时开关")]
+        [LabelText("默认图形接口")]
+        [Tooltip("回写 GRAPHICS_DEFAULT；opengl 传 -force-glcore，vulkan 传 -force-vulkan，none 由 Unity 自己挑")]
+        [ValueDropdown(nameof(DebkitGraphicsOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitGraphicsDefault = "none";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/自启")]
+        [LabelText("默认开机自启")]
+        [Tooltip("回写 AUTOSTART_DEFAULT；装完默认给每个本地用户开启自启，之后可用 <包名>-ctl autostart 切换")]
+        [ValueDropdown(nameof(DebkitYesNoOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitAutostart = "yes";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/自启")]
+        [LabelText("自启延迟(秒)")]
+        [Tooltip("回写 AUTOSTART_DELAY；登录后等桌面就绪再拉起，Unity 程序一般 3 秒起")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitAutostartDelay = "3";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/压缩")]
+        [LabelText("压缩方式")]
+        [Tooltip("回写 COMPRESS；auto 会按 pigz → zstd → gzip → xz 挑第一个可用的，大包建议 pigz")]
+        [ValueDropdown(nameof(DebkitCompressOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitCompress = "auto";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/压缩")]
+        [LabelText("压缩级别")]
+        [Tooltip("回写 COMPRESS_LEVEL；1-9，默认 6")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitCompressLevel = "6";
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("打包源目录")]
+        [Tooltip("回写 SRC_DIR；留空用 Releases/Linux/build。填 Windows 路径会自动换算成 /mnt/<盘符>/...")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitSourceDir = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("依赖库")]
+        [Tooltip("回写 DEPENDS；逗号分隔，| 表示二选一（如 libasound2 | libasound2t64）。留空用 debkit 默认列表")]
+        [MultiLineProperty(3)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitDepends = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("默认启动参数")]
+        [Tooltip("回写 EXTRA_ARGS；四个入口（桌面/菜单/自启/终端）共用，例：-screen-fullscreen 1")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitExtraArgs = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("可写目录")]
+        [Tooltip("回写 WRITABLE_DIRS；相对安装目录、空格分隔，如 \"configs StreamingAssets/logs\"，装包后属主交给运行用户")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitWritableDirs = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("剔除文件")]
+        [Tooltip("回写 EXCLUDE；要从包里剔除的通配符，空格分隔，例：\"*.pdb *.log\"")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitExclude = string.Empty;
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("菜单分类")]
+        [Tooltip("回写 CATEGORIES；desktop 文件的分类，例：Utility;Game;")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitCategories = "Utility;";
+
+        [TabGroup("Pages", "安装包配置")]
+        [FoldoutGroup("Pages/安装包配置/debkit 高级", Expanded = false)]
+        [LabelText("装包时建桌面图标")]
+        [Tooltip("回写 CREATE_DESKTOP_ICON；no 表示装包不建快捷方式，用户之后可自己执行 <包名>-ctl icon create")]
+        [ValueDropdown(nameof(DebkitYesNoOptions))]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [OnValueChanged(nameof(OnSettingsChanged))]
+        [SerializeField]
+        private string _debkitCreateDesktopIcon = "yes";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [ShowInInspector]
+        [ReadOnly]
+        [LabelText("安装包输出")]
+        [MultiLineProperty(2)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private string DebkitOutputPreview =>
+            $"程序产物：{DebkitConfig.ToWindowsPath(DebkitConfig.DefaultSourceDirWsl())}\n安装包输出：{DebkitConfig.OutputDir}";
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [ShowInInspector]
+        [ReadOnly]
+        [LabelText("打包命令")]
+        [Tooltip("第 1 行可直接粘到 PowerShell / CMD；第 2 行是进入 WSL 后执行的原始命令")]
+        [MultiLineProperty(3)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private string DebkitWslCommandText =>
+            DebkitConfig.BuildWindowsWslCommand(_debkitPackageName, _debkitWslDistro,
+                string.IsNullOrWhiteSpace(_debkitConfFile) ? null : _debkitConfFile) + "\n" +
+            DebkitConfig.BuildWslCommand(_debkitPackageName,
+                string.IsNullOrWhiteSpace(_debkitConfFile) ? null : _debkitConfFile);
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/操作")]
+        [Button("写入配置", ButtonSizes.Small)]
+        [Tooltip("把上方字段写成 Releases/Linux/appConfigs/<包名>.conf（已存在会直接覆盖）")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void WriteDebkitConf()
+        {
+            try
+            {
+                SaveSettings();
+                var path = DebkitConfig.WriteConfig(CreateDebkitConfData(),
+                    string.IsNullOrWhiteSpace(_debkitConfFile) ? null : _debkitConfFile);
+                Debug.Log($"[debkit] 已写入安装包配置：{path}");
+                AddLog($"[debkit] 已写入安装包配置：{path}");
+                Repaint();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                AddLog($"[错误] 写入 debkit 配置失败：{e.Message}");
+                Repaint();
+            }
+        }
+
+        /// <summary>把一份 conf 的解析结果回填到面板字段（写入/切换/回读共用）。</summary>
+        private void ApplyDebkitConfData(DebkitConfData data)
+        {
+            if (data == null)
+            {
+                return;
+            }
+
+            _debkitAppTitle = data.AppTitle;
+            _debkitPackageName = string.IsNullOrWhiteSpace(data.PackageName) ? _debkitPackageName : data.PackageName;
+            _debkitExecutable = data.Executable;
+            _debkitLogo = data.Logo;
+            _debkitInstallDir = data.InstallDir;
+            _debkitSourceDir = data.SourceDir;
+            _debkitQualityDefault = data.QualityDefault;
+            _debkitGraphicsDefault = data.GraphicsDefault;
+            _debkitAutostart = data.AutostartDefault;
+            _debkitAutostartDelay = data.AutostartDelay;
+            _debkitCreateDesktopIcon = data.CreateDesktopIcon;
+            _debkitCompress = data.Compress;
+            _debkitCompressLevel = data.CompressLevel;
+            _debkitDepends = data.Depends;
+            _debkitExtraArgs = data.ExtraArgs;
+            _debkitWritableDirs = data.WritableDirs;
+            _debkitExclude = data.Exclude;
+            _debkitCategories = data.Categories;
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/操作")]
+        [Button("从配置回读", ButtonSizes.Small)]
+        [Tooltip("读取 appConfigs/<包名>.conf 的现有值回填上方字段（手工改过 conf 时用）")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void ReadDebkitConf()
+        {
+            var path = string.IsNullOrWhiteSpace(_debkitConfFile)
+                ? DebkitConfig.GetConfPath(_debkitPackageName)
+                : DebkitConfig.GetConfPathByFile(_debkitConfFile);
+            if (!DebkitConfig.TryReadConfig(path, out var data))
+            {
+                Debug.LogWarning($"[debkit] 配置不存在，无法回读：{path}");
+                return;
+            }
+
+            ApplyDebkitConfData(data);
+
+            OnSettingsChanged();
+            Debug.Log($"[debkit] 已从配置回读：{path}");
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/操作")]
+        [Button("打开工具目录", ButtonSizes.Small)]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void OpenDebkitToolDir()
+        {
+            var dir = DebkitConfig.ToolDir;
+            if (Directory.Exists(dir))
+            {
+                EditorUtility.RevealInFinder(dir);
+            }
+            else
+            {
+                Debug.LogWarning($"[debkit] 目录不存在：{dir}");
+            }
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [HorizontalGroup("Pages/安装包配置/debkit 安装包/操作")]
+        [Button("复制 WSL 命令", ButtonSizes.Small)]
+        [Tooltip("复制「cd 工具目录 && ./debkit.sh -c appConfigs/<包名>.conf -w ~/debkit-work」到剪贴板")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        private void CopyDebkitWslCommand()
+        {
+            var command = DebkitConfig.BuildWindowsWslCommand(_debkitPackageName, _debkitWslDistro);
+            EditorGUIUtility.systemCopyBuffer = command;
+            AddLog($"[debkit] 已复制打包命令：{command}");
+            Debug.Log($"[debkit] 已复制打包命令：{command}");
+            Repaint();
+        }
+
+        [TabGroup("Pages", "安装包配置")]
+        [BoxGroup("Pages/安装包配置/debkit 安装包")]
+        [Button("构建安装包", ButtonSizes.Medium)]
+        [GUIColor(0.35f, 0.95f, 0.55f)]
+        [Tooltip("写入 conf 后在 WSL 里执行 debkit.sh，产物输出到 Releases/Linux/output")]
+        [ShowIf(nameof(IsDebkitPanelVisible))]
+        [EnableIf(nameof(CanBuildDebkit))]
+        private void BuildDebkitInstaller()
+        {
+            SaveSettings();
+            try
+            {
+                var confPath = DebkitConfig.WriteConfig(CreateDebkitConfData());
+                _buildLogs.Clear();
+                AddLog("========== 构建 Linux 安装包（debkit）==========");
+                AddLog($"[debkit] 已写入配置：{confPath}");
+                StartDebkitProcess();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                AddLog($"[错误] 构建 Linux 安装包失败：{e.Message}");
+                Repaint();
+            }
+        }
+
+        /// <summary>打包进行中时禁用按钮，避免叠加多个 debkit 进程。</summary>
+        private bool CanBuildDebkit
+        {
+            get
+            {
+                if (_debkitBuildRunning && _debkitProcess == null)
+                {
+                    // 进程对象丢了（脚本重载 / 窗口重开），别让按钮永久禁用
+                    _debkitBuildRunning = false;
+                }
+
+                return !_debkitBuildRunning;
+            }
+        }
+
+        /// <summary>起 wsl.exe 执行 debkit；输出在编辑器主线程分帧回显到构建日志。</summary>
+        private void StartDebkitProcess()
+        {
+            if (_debkitBuildRunning)
+            {
+                AddLog("[跳过] 上一次 debkit 打包还没结束。");
+                Repaint();
+                return;
+            }
+
+            if (!DebkitConfig.ScriptExists)
+            {
+                AddLog($"[错误] 找不到打包脚本：{DebkitConfig.ScriptPath}");
+                Repaint();
+                return;
+            }
+
+            var config = CreateDebkitConfData();
+            var sourceDir = DebkitConfig.ToWindowsPath(config.SourceDir);
+            if (!Directory.Exists(sourceDir))
+            {
+                AddLog($"[错误] 找不到 Linux Player 产物：{sourceDir}");
+                AddLog("[提示] 先到「快速构建」把平台切到 Linux 64-bit 构建一次 Player，再回来打 .deb。");
+                Repaint();
+                return;
+            }
+
+            var distro = string.IsNullOrWhiteSpace(_debkitWslDistro) ? "默认发行版" : _debkitWslDistro;
+            var arguments = DebkitConfig.BuildWslProcessArguments(config.PackageName, _debkitWslDistro,
+                string.IsNullOrWhiteSpace(_debkitConfFile) ? null : _debkitConfFile);
+            AddLog($"[debkit] WSL 发行版：{distro}");
+            AddLog($"[debkit] 源目录：{sourceDir}");
+            AddLog($"[debkit] 命令：wsl.exe {arguments}");
+
+            try
+            {
+                var startInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "wsl.exe",
+                    Arguments = arguments,
+                    WorkingDirectory = DebkitConfig.ProjectRoot,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true,
+                    // WSL 里程序的输出是 UTF-8；这与 wsl.exe -l 的 UTF-16LE 表格不同
+                    StandardOutputEncoding = System.Text.Encoding.UTF8,
+                    StandardErrorEncoding = System.Text.Encoding.UTF8,
+                };
+
+                var process = new System.Diagnostics.Process
+                {
+                    StartInfo = startInfo,
+                    EnableRaisingEvents = true,
+                };
+                process.OutputDataReceived += (sender, args) => EnqueueDebkitLine(args.Data);
+                process.ErrorDataReceived += (sender, args) => EnqueueDebkitLine(args.Data);
+                process.Exited += (sender, args) =>
+                {
+                    try
+                    {
+                        // 等异步读取把剩余输出刷完，再收尾
+                        process.WaitForExit();
+                        EnqueueDebkitFinish(process.ExitCode);
+                    }
+                    catch (Exception)
+                    {
+                        EnqueueDebkitFinish(-1);
+                    }
+                };
+
+                process.Start();
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+
+                _debkitProcess = process;
+                _debkitBuildRunning = true;
+                EditorApplication.update -= PumpDebkitOutput;
+                EditorApplication.update += PumpDebkitOutput;
+                AddLog("[debkit] 已启动，日志会在打包过程中陆续输出……");
+            }
+            catch (Exception e)
+            {
+                _debkitBuildRunning = false;
+                AddLog($"[错误] 启动 wsl.exe 失败：{e.Message}");
+                AddLog("[提示] 确认本机已安装 WSL（命令行执行 wsl.exe -l -v 能看到发行版）。");
+            }
+
+            Repaint();
+        }
+
+        /// <summary>后台线程写队列，避免直接触碰编辑器 UI。</summary>
+        private void EnqueueDebkitLine(string line)
+        {
+            if (string.IsNullOrEmpty(line))
+            {
+                return;
+            }
+
+            lock (_debkitOutputLock)
+            {
+                _debkitOutputLines.Add(line);
+            }
+        }
+
+        private void EnqueueDebkitFinish(int exitCode)
+        {
+            lock (_debkitOutputLock)
+            {
+                _debkitExitCode = exitCode;
+                _debkitOutputFinished = true;
+            }
+        }
+
+        /// <summary>主线程泵：把队列里的输出搬进构建日志，结束后汇总产物。</summary>
+        private void PumpDebkitOutput()
+        {
+            if (this == null)
+            {
+                // 窗口已关闭，停止泵
+                EditorApplication.update -= PumpDebkitOutput;
+                return;
+            }
+
+            List<string> lines;
+            bool finished;
+            lock (_debkitOutputLock)
+            {
+                lines = new List<string>(_debkitOutputLines);
+                _debkitOutputLines.Clear();
+                finished = _debkitOutputFinished;
+            }
+
+            foreach (var line in lines)
+            {
+                AddLog("  " + line);
+            }
+
+            if (!finished)
+            {
+                return;
+            }
+
+            EditorApplication.update -= PumpDebkitOutput;
+
+            var exitCode = _debkitExitCode;
+            _debkitOutputFinished = false;
+            _debkitBuildRunning = false;
+
+            try
+            {
+                _debkitProcess?.Dispose();
+            }
+            catch (Exception)
+            {
+                // 进程对象可能已被回收，忽略
+            }
+
+            _debkitProcess = null;
+
+            if (exitCode == 0)
+            {
+                var debPath = DebkitConfig.GetDebPath(CreateDebkitConfData());
+                if (File.Exists(debPath))
+                {
+                    var sizeMb = new FileInfo(debPath).Length / 1024d / 1024d;
+                    AddLog($"[完成] 已生成安装包：{debPath}（{sizeMb:F1} MB）");
+                    Debug.Log($"[debkit] 已生成安装包：{debPath}");
+                }
+                else
+                {
+                    AddLog($"[完成] debkit 执行成功，但没在 {DebkitConfig.OutputDir} 找到预期的 .deb（{Path.GetFileName(debPath)}）。");
+                }
+            }
+            else
+            {
+                AddLog($"[失败] debkit 退出码 {exitCode}，请查看上方输出定位原因。");
+            }
+
+            Repaint();
+        }
+
+        /// <summary>debkit 进程与输出泵的运行时状态（不参与序列化）。</summary>
+        private System.Diagnostics.Process _debkitProcess;
+        private readonly List<string> _debkitOutputLines = new List<string>();
+        private readonly object _debkitOutputLock = new object();
+        private bool _debkitOutputFinished;
+        private int _debkitExitCode;
+        private bool _debkitBuildRunning;
+
+        /// <summary>把面板字段组装成 debkit 配置数据；版本取自 UpdateSetting（与 Windows 安装包口径一致）。</summary>
+        private DebkitConfData CreateDebkitConfData()
+        {
+            var versionText = InnoSetupBuilder.ResolveInstallerVersion(_cachedUpdateSetting);
+            var version = string.IsNullOrWhiteSpace(versionText) ? "1.0.0" : versionText.Trim();
+            var revision = "1";
+            var dashIndex = version.LastIndexOf('-');
+            if (dashIndex > 0 && dashIndex < version.Length - 1)
+            {
+                revision = version.Substring(dashIndex + 1);
+                version = version.Substring(0, dashIndex);
+            }
+
+            return new DebkitConfData
+            {
+                AppTitle = _debkitAppTitle,
+                PackageName = _debkitPackageName,
+                Version = version,
+                Revision = revision,
+                SourceDir = _debkitSourceDir,
+                Executable = _debkitExecutable,
+                Logo = _debkitLogo,
+                InstallDir = _debkitInstallDir,
+                Categories = _debkitCategories,
+                QualityDefault = _debkitQualityDefault,
+                GraphicsDefault = _debkitGraphicsDefault,
+                AutostartDefault = _debkitAutostart,
+                AutostartDelay = _debkitAutostartDelay,
+                CreateDesktopIcon = _debkitCreateDesktopIcon,
+                Compress = _debkitCompress,
+                CompressLevel = _debkitCompressLevel,
+                Depends = _debkitDepends,
+                ExtraArgs = _debkitExtraArgs,
+                WritableDirs = _debkitWritableDirs,
+                Exclude = _debkitExclude,
+            };
+        }
+
+        /// <summary>收集「脚本值 → 配置字段」的差异行；脚本未读到该键或值相同则不记录。</summary>
+        private static void AppendExtractChange(List<string> preview, string label, string current, string extracted, bool maskValue = false)
+        {
+            if (extracted == null) return;
+            if (string.Equals(current ?? string.Empty, extracted, StringComparison.Ordinal)) return;
+
+            var oldText = string.IsNullOrEmpty(current) ? "(空)" : (maskValue ? "******" : current);
+            var newText = string.IsNullOrEmpty(extracted) ? "(空)" : (maskValue ? "******" : extracted);
+            preview.Add($"{label}：{oldText} → {newText}");
+        }
+
         [TabGroup("Pages", "快速构建")]
         [BoxGroup("Pages/快速构建/构建流程预览")]
         [TableList(ShowIndexLabels = false, AlwaysExpanded = true, IsReadOnly = true)]
@@ -582,21 +1554,14 @@ namespace TEngine
         private List<FlowStepView> _flowSteps = new List<FlowStepView>();
 
         [PropertySpace(8)]
-        [TitleGroup("构建")]
-        [LabelText("构建资源包")]
-        [ValueDropdown(nameof(GetBuildPackageSelectionOptions))]
-        [OnValueChanged(nameof(OnBuildPackageSelectionChanged))]
-        [SerializeField]
-        private string _selectedBuildPackageName = AllBuildPackagesDisplayName;
-
-        [TitleGroup("构建")]
+        [TitleGroup("构建", order: 10)]
         [ButtonGroup("构建/MainBuild")]
         [Button("构建 AssetBundle", ButtonSizes.Large)]
         [GUIColor(0.45f, 0.75f, 1f)]
         private void BuildAssetBundleButton()
         {
             SaveSettings();
-            ExecuteBuild(false, GetSelectedBuildPackageName());
+            ExecuteBuild(false, null);
         }
 
         [ButtonGroup("构建/MainBuild")]
@@ -606,7 +1571,7 @@ namespace TEngine
         {
             _buildPlayer = true;
             SaveSettings();
-            ExecuteBuild(true, GetSelectedBuildPackageName());
+            ExecuteBuild(true, null);
         }
 
         // 安装包构建已与 Player 解耦,这里单独触发;仅 Windows 且勾选「构建安装包」时可用
@@ -618,27 +1583,28 @@ namespace TEngine
         {
             SaveSettings();
             var config = CreateConfig();
-            var expectedPlayerPath = Path.GetFullPath(BuildConfig.GetDefaultPlayerOutputPath(BuildTarget.StandaloneWindows64));
-            var actualPlayerPath = Path.GetFullPath(ToAbsolutePath(config.PlayerOutputPath));
-            if (config.BuildTarget != BuildTarget.StandaloneWindows64 ||
-                !actualPlayerPath.Equals(expectedPlayerPath, StringComparison.OrdinalIgnoreCase))
+            if (config.BuildTarget != BuildTarget.StandaloneWindows64)
             {
-                AddLog($"[中断] 一键构建安装包要求 Windows Player 输出到：{expectedPlayerPath}\n当前输出：{actualPlayerPath}\n可点击 Player 输出路径旁的\"规范化路径\"后再试。");
+                const string message = "一键构建安装包要求先在「快速构建」把目标平台切到 StandaloneWindows64。";
+                AddLog($"[中断] {message}");
+                Debug.LogWarning($"[BuildPipeline] {message}");
                 Repaint();
                 return;
             }
             // MainBuild 区的一键构建安装包:AssetBundle + Player + InnoSetup 安装包 一条龙
-            ExecuteBuild(true, GetSelectedBuildPackageName());
+            ExecuteBuild(true, null);
             if (_lastBuildFailed)
             {
-                AddLog("[中断] 前置构建失败,已跳过安装包构建。请修复后重试。");
+                const string message = "前置构建失败,已跳过安装包构建。请修复后重试。";
+                AddLog($"[中断] {message}");
+                Debug.LogWarning($"[BuildPipeline] {message}");
                 Repaint();
                 return;
             }
             ExecuteInstallerBuild(clearLogs: false);
         }
 
-        [TitleGroup("构建")]
+        [TitleGroup("构建", order: 10)]
         [ButtonGroup("构建/SubActions")]
         [Button("仅构建 Player", ButtonSizes.Large)]
         private void BuildPlayerButton()
@@ -657,7 +1623,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("打开目录")]
+        [TitleGroup("打开目录", order: 20)]
         [ButtonGroup("打开目录/Dirs")]
         [Button("打开AB输出目录", ButtonSizes.Large)]
         private void OpenOutputRootButton()
@@ -682,7 +1648,40 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("热更 DLL", "日常热更只需此项")]
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [LabelText("目标包")]
+        [ValueDropdown(nameof(GetRepairPackageOptions))]
+        [OnValueChanged(nameof(OnRepairPackageChanged))]
+        [SerializeField]
+        private string _repairPackageName = string.Empty;
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [LabelText("修复版本")]
+        [DelayedProperty]
+        [OnValueChanged(nameof(OnRepairPackageChanged))]
+        [SerializeField]
+        private string _repairPackageVersion = string.Empty;
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [ShowInInspector]
+        [ReadOnly]
+        [ShowIf(nameof(CanShowRepairInfo))]
+        [MultiLineProperty(2)]
+        [LabelText("将输出到")]
+        private string RepairPublishPreviewText => GetRepairPublishPreview();
+
+        [TitleGroup("修复包（单包快速发布）", order: 30)]
+        [Button("打修复包（构建并整理）", ButtonSizes.Large)]
+        [GUIColor(0.45f, 0.75f, 1f)]
+        [EnableIf(nameof(CanBuildRepairPackage))]
+        [Tooltip("只构建并发布整理选中的这一个资源包，不构建 CodePackage，不构建 Player；不会修改其它资源包的版本号。")]
+        private void BuildRepairPackageButton()
+        {
+            ExecuteBuild(false, _repairPackageName, _repairPackageVersion);
+        }
+
+        [PropertySpace(8)]
+        [TitleGroup("热更 DLL", "日常热更只需此项", order: 40)]
         [ButtonGroup("热更 DLL/Actions")]
         [Button("编译并拷贝热更DLL", ButtonSizes.Large)]
         [Tooltip("编译热更程序集并拷贝到热更资源目录；随后自动同步 AOT 元数据清单并拷贝 AOT/热更 DLL 的 .bytes")]
@@ -692,7 +1691,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("AOT", "AOT 产物维护；GenerateAll 已含本区①②，出包请用下方 GenerateAll")]
+        [TitleGroup("AOT", "AOT 产物维护；GenerateAll 已含本区①②，出包请用下方 GenerateAll", order: 50)]
         [ButtonGroup("AOT/生成")]
         [Button("① 生成 AOT DLL", ButtonSizes.Large)]
         [Tooltip("= GenerateAll 的第4步。HybridCLR/Generate/StrippedAotDlls：仅首包构建/重建主包时使用；会以 buildScriptsOnly 跑一次 Player 构建，且会【覆盖】AssembliesPostIl2CppStrip 下已冻结的 AOT dll。单独点它不含 Il2CppDef/MethodBridge，不能替代出包前的 GenerateAll。")]
@@ -726,7 +1725,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("出包前生成", "构建 Player 前必须；已含 AOT 区①②，另含 Il2CppDef/MethodBridge")]
+        [TitleGroup("出包前生成", "构建 Player 前必须；已含 AOT 区①②，另含 Il2CppDef/MethodBridge", order: 60)]
         [ButtonGroup("出包前生成/Actions")]
         [Button("GenerateAll", ButtonSizes.Large)]
         [Tooltip("官方『一键执行打包前必须的生成操作』：编译热更 DLL → Il2CppDef → LinkXml → 生成 AOT DLL → MethodBridge → 生成 AOT 列表（Obfuz 开启时走混淆链路）。已完整包含 AOT 区的 ①②，出包时只需点它即可。AOT 侧代码 / link.xml / HybridCLR 版本 / development 开关变化后也需重跑。")]
@@ -736,7 +1735,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [TitleGroup("设置")]
+        [TitleGroup("设置", order: 70)]
         [ButtonGroup("设置/Actions")]
         [Button("刷新设置", ButtonSizes.Large)]
         private void RefreshSettingsButton()
@@ -755,7 +1754,7 @@ namespace TEngine
         }
 
         [PropertySpace(8)]
-        [FoldoutGroup("构建日志", Expanded = false)]
+        [FoldoutGroup("构建日志", Expanded = false, Order = 80)]
         [HorizontalGroup("构建日志/Actions")]
         [Button("清空日志", ButtonSizes.Small)]
         [PropertyOrder(100)]
@@ -765,7 +1764,7 @@ namespace TEngine
             _buildLogs.Clear();
         }
 
-        [FoldoutGroup("构建日志", Expanded = false)]
+        [FoldoutGroup("构建日志", Expanded = false, Order = 80)]
         [ShowInInspector]
         [ReadOnly]
         [HideLabel]
@@ -829,17 +1828,48 @@ namespace TEngine
 
         #region 构建执行
 
-        private void ExecuteBuild(bool buildPlayer, string packageName = null)
+        private void ExecuteBuild(bool buildPlayer, string packageName = null, string repairPackageVersion = null)
         {
+            var isRepair = !string.IsNullOrWhiteSpace(packageName);
+            var repairVersion = repairPackageVersion?.Trim();
+            if (isRepair && string.IsNullOrWhiteSpace(repairVersion))
+            {
+                AddLog("[中断] 未填写修复版本。");
+                return;
+            }
+
             var config = CreateConfig();
             _buildLogs.Clear();
-            AddLog("========== 开始构建 ==========");
+            AddLog(isRepair ? "========== 开始打修复包 ==========" : "========== 开始构建 ==========");
             AddLog($"平台: {config.BuildTarget} | 默认管线: {config.BuildPipeline} | 最小包: {config.MinimalPackage}");
-            AddLog(string.IsNullOrWhiteSpace(packageName)
-                ? $"资源包: {_cachedPackageSummary}"
-                : $"资源包: {packageName}");
+            AddLog(isRepair
+                ? $"资源包: {packageName} | 修复版本: {repairVersion}"
+                : $"资源包: {_cachedPackageSummary}");
 
-            if (string.IsNullOrWhiteSpace(config.PackageVersion))
+            if (isRepair)
+            {
+                // 单包修复只覆盖这一个包的版本号，不回写页面/设置的全局版本号和其它包版本。
+                config.PackageVersion = repairVersion;
+                config.PackageVersionMode = PackageVersionMode.PerPackage;
+                config.PackageVersionMap = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    [packageName] = repairVersion,
+                };
+                // 修复包不跟随构建热更 DLL：只构建这一个包，不触发 CodePackage 的 DLL 编译。
+                config.BuildHotFixDll = false;
+                config.BuildPlayer = false;
+                config.MinimalPackage = false;
+                if (!config.EnablePublishCopy)
+                {
+                    AddLog("[提示] 未启用发布整理，修复包只构建不整理。");
+                }
+            }
+
+            // 构建前强制同步一次安装包版本：UpdateSetting / ProjectSettings / setup.iss / 清单版本线 共用一个值
+            ApplyAppVersion(_appVersion, log: false);
+            AddLog($"安装包版本: {_cachedUpdateSetting?.GetVersion() ?? PlayerSettings.bundleVersion}");
+
+            if (!isRepair && string.IsNullOrWhiteSpace(config.PackageVersion))
             {
                 _packageVersion = BuildConfig.GetDefaultPackageVersion();
                 config.PackageVersion = _packageVersion;
@@ -847,7 +1877,7 @@ namespace TEngine
                 AddLog($"版本号为空，自动生成: {config.PackageVersion}");
             }
 
-            if (config.PackageVersionMode == PackageVersionMode.PerPackage)
+            if (!isRepair && config.PackageVersionMode == PackageVersionMode.PerPackage)
             {
                 SyncPerPackageVersionList();
                 AutoGeneratePerPackageVersions();
@@ -880,7 +1910,7 @@ namespace TEngine
                 }
 
                 _lastBuildFailed = false;
-                AddLog("========== 构建完成 ==========");
+                AddLog(isRepair ? "========== 修复包完成 ==========" : "========== 构建完成 ==========");
             }
             catch (Exception e)
             {
@@ -1029,7 +2059,8 @@ namespace TEngine
                 if (!ReleaseTools.BuildImp(
                     BuildConfig.GetBuildTargetGroup(config.BuildTarget),
                     config.BuildTarget,
-                    config.PlayerOutputPath
+                    config.PlayerOutputPath,
+                    config.CleanPlayerOutputDirectory
                 ))
                     throw new Exception("Player 构建失败。");
 
@@ -1050,7 +2081,7 @@ namespace TEngine
 
         /// <summary>
         /// 仅编译安装包：按「安装包配置」tab 的安装包平台分发到对应构建器。
-        /// 当前仅支持 Windows(InnoSetup)；后续 Linux 安装包实现后在此按平台自动分发。
+        /// Windows 走 InnoSetup 直接编译；Linux 的 .deb 由 debkit 生成，这里只提示配置与 WSL 命令。
         /// </summary>
         private void ExecuteBuildInstallerOnly()
         {
@@ -1071,9 +2102,27 @@ namespace TEngine
             AddLog("========== 一键构建安装包 ==========");
             AddLog($"安装包平台: {config.InstallerPlatform}");
 
+            if (config.InstallerPlatform == BuildTarget.StandaloneLinux64)
+            {
+                // Linux 的 .deb 由 Releases/Linux/debkit 在 WSL 里生成：先写 conf，再起 wsl.exe 打包
+                try
+                {
+                    var confPath = DebkitConfig.WriteConfig(CreateDebkitConfData());
+                    AddLog($"[debkit] 已写入配置：{confPath}");
+                    StartDebkitProcess();
+                }
+                catch (Exception e)
+                {
+                    Debug.LogException(e);
+                    AddLog($"[错误] 构建 Linux 安装包失败：{e.Message}");
+                    Repaint();
+                }
+
+                return;
+            }
+
             if (config.InstallerPlatform != BuildTarget.StandaloneWindows64)
             {
-                // 后续 Linux 安装包实现后,在此按平台分发到对应构建器
                 AddLog($"[跳过] 当前安装包平台 {config.InstallerPlatform} 暂未实现安装包构建。");
                 Repaint();
                 return;
@@ -1091,9 +2140,8 @@ namespace TEngine
                 // 串联构建时,前置 ExecuteBuild 已移除日志监听,此处重新挂载以捕获 InnoSetup 阶段日志
                 Application.logMessageReceived += OnBuildLogReceived;
 
-                // exe 名取自 PlayerSettings.productName,与 Player 产物命名一致
-                var exeName = BuildConfig.GetDefaultPlayerOutputPath(config.InstallerPlatform);
-                exeName = Path.GetFileName(exeName);
+                // exe 名取自实际 Player 输出路径（构建目标与安装包平台一致时支持自定义路径/文件名）
+                var exeName = Path.GetFileName(InnoSetupBuilder.ResolvePlayerOutputPath(config, config.InstallerPlatform));
 
                 // 水印为空时回退用发布者,保证向导左下角有文字
                 var watermark = string.IsNullOrWhiteSpace(config.InstallerWatermark)
@@ -1104,7 +2152,6 @@ namespace TEngine
                 {
                     AppName = config.InstallerAppName,
                     AppEnglishName = config.InstallerAppEnglishName,
-                    InstallerVersion = config.InstallerVersion,
                     Publisher = config.InstallerPublisher,
                     ExeName = exeName,
                     Password = config.InstallerPassword,
@@ -1112,8 +2159,9 @@ namespace TEngine
                 };
 
                 AddLog("========== 编译 InnoSetup 安装包 ==========");
-                InnoSetupBuilder.BuildInstaller(issConfig, config.IsccPath);
-                AddLog($"安装包输出: {InnoSetupBuilder.InstallerOutputDir}");
+                AddLog($"安装包版本: {InnoSetupBuilder.ResolveInstallerVersion()}");
+                InnoSetupBuilder.BuildInstaller(issConfig, config.IsccPath, null, config);
+                AddLog($"安装包输出: {InnoSetupBuilder.ResolveInstallerOutputDir(config)}");
                 AddLog("========== 安装包构建完成 ==========");
             }
             catch (Exception e)
@@ -1181,6 +2229,13 @@ namespace TEngine
 
             LoadFromSetting(_setting);
 
+            // iss / conf 选择：先按落盘设置选中脚本，再初始化它的生成副本
+            _installerIssScript = string.IsNullOrWhiteSpace(_setting.InstallerIssScript)
+                ? InnoSetupBuilder.DefaultIssConfig
+                : _setting.InstallerIssScript;
+            InnoSetupBuilder.SelectIssConfig(_installerIssScript);
+            _debkitConfFile = _setting.DebkitConfFile ?? string.Empty;
+
             try
             {
                 InnoSetupBuilder.EnsureGeneratedIss(CreateInstallerIssConfig());
@@ -1192,6 +2247,7 @@ namespace TEngine
 
             ReloadRuntimePackageViews();
             RefreshCachedTexts();
+            SyncAppVersionOnLoad();
             _isLoadingSettings = false;
         }
 
@@ -1225,18 +2281,40 @@ namespace TEngine
             _playerOutputPath = string.IsNullOrWhiteSpace(setting.PlayerOutputPath)
                 ? BuildConfig.GetDefaultPlayerOutputPath(_buildTarget)
                 : setting.PlayerOutputPath;
+            _cleanPlayerOutputDirectory = setting.CleanPlayerOutputDirectory;
 
             _buildInstaller = setting.BuildInstaller;
             _installerPlatform = Array.IndexOf(PlatformTargets, setting.InstallerPlatform) >= 0
                 ? setting.InstallerPlatform
                 : BuildTarget.StandaloneWindows64;
-            _installerVersion = setting.InstallerVersion;
             _isccPath = setting.IsccPath;
             _installerAppName = setting.InstallerAppName;
             _installerAppEnglishName = setting.InstallerAppEnglishName;
             _installerPublisher = setting.InstallerPublisher;
             _installerPassword = setting.InstallerPassword;
             _installerWatermark = setting.InstallerWatermark;
+            _installerOutputRoot = setting.InstallerOutputRoot ?? string.Empty;
+            _installerPlatformSubfolder = setting.InstallerPlatformSubfolder;
+
+            _debkitAppTitle = setting.DebkitAppTitle;
+            _debkitWslDistro = setting.DebkitWslDistro;
+            _debkitPackageName = setting.DebkitPackageName;
+            _debkitExecutable = setting.DebkitExecutable;
+            _debkitLogo = setting.DebkitLogo;
+            _debkitInstallDir = setting.DebkitInstallDir;
+            _debkitSourceDir = setting.DebkitSourceDir;
+            _debkitQualityDefault = setting.DebkitQualityDefault;
+            _debkitGraphicsDefault = setting.DebkitGraphicsDefault;
+            _debkitAutostart = setting.DebkitAutostart;
+            _debkitAutostartDelay = setting.DebkitAutostartDelay;
+            _debkitCreateDesktopIcon = setting.DebkitCreateDesktopIcon;
+            _debkitCompress = setting.DebkitCompress;
+            _debkitCompressLevel = setting.DebkitCompressLevel;
+            _debkitDepends = setting.DebkitDepends;
+            _debkitExtraArgs = setting.DebkitExtraArgs;
+            _debkitWritableDirs = setting.DebkitWritableDirs;
+            _debkitExclude = setting.DebkitExclude;
+            _debkitCategories = setting.DebkitCategories;
 
             // 旧默认输出路径迁移(兼容 EditorPrefs 导入的历史数据)
             // 兼容三段历史默认值：更早的 ./Builds/、./Publish/；上一版 ./Output/Bundles/、./Output/Publish/。
@@ -1438,15 +2516,39 @@ namespace TEngine
             _setting.BuildHotFixDll = _buildHotFixDll;
             _setting.BuildPlayer = _buildPlayer;
             _setting.PlayerOutputPath = _playerOutputPath;
+            _setting.CleanPlayerOutputDirectory = _cleanPlayerOutputDirectory;
             _setting.BuildInstaller = _buildInstaller;
             _setting.InstallerPlatform = _installerPlatform;
-            _setting.InstallerVersion = _installerVersion;
             _setting.IsccPath = _isccPath;
             _setting.InstallerAppName = _installerAppName;
             _setting.InstallerAppEnglishName = _installerAppEnglishName;
             _setting.InstallerPublisher = _installerPublisher;
             _setting.InstallerPassword = _installerPassword;
             _setting.InstallerWatermark = _installerWatermark;
+            _setting.InstallerOutputRoot = _installerOutputRoot;
+            _setting.InstallerPlatformSubfolder = _installerPlatformSubfolder;
+            _setting.InstallerIssScript = _installerIssScript;
+
+            _setting.DebkitAppTitle = _debkitAppTitle;
+            _setting.DebkitWslDistro = _debkitWslDistro;
+            _setting.DebkitPackageName = _debkitPackageName;
+            _setting.DebkitExecutable = _debkitExecutable;
+            _setting.DebkitLogo = _debkitLogo;
+            _setting.DebkitInstallDir = _debkitInstallDir;
+            _setting.DebkitSourceDir = _debkitSourceDir;
+            _setting.DebkitQualityDefault = _debkitQualityDefault;
+            _setting.DebkitGraphicsDefault = _debkitGraphicsDefault;
+            _setting.DebkitAutostart = _debkitAutostart;
+            _setting.DebkitAutostartDelay = _debkitAutostartDelay;
+            _setting.DebkitCreateDesktopIcon = _debkitCreateDesktopIcon;
+            _setting.DebkitCompress = _debkitCompress;
+            _setting.DebkitCompressLevel = _debkitCompressLevel;
+            _setting.DebkitDepends = _debkitDepends;
+            _setting.DebkitExtraArgs = _debkitExtraArgs;
+            _setting.DebkitWritableDirs = _debkitWritableDirs;
+            _setting.DebkitExclude = _debkitExclude;
+            _setting.DebkitCategories = _debkitCategories;
+            _setting.DebkitConfFile = _debkitConfFile;
 
             EditorUtility.SetDirty(_setting);
             _settingDirty = true;
@@ -1477,6 +2579,78 @@ namespace TEngine
             RefreshCachedTexts();
             Repaint();
         }
+
+        #region 安装包版本同步
+
+        /// <summary>
+        /// 用户在「高级/版本号」改安装包版本：写入 UpdateSetting.Version，并同步到 PlayerSettings.bundleVersion。
+        /// </summary>
+        private void OnAppVersionChanged()
+        {
+            if (_isLoadingSettings)
+            {
+                return;
+            }
+
+            ApplyAppVersion(_appVersion);
+            OnSettingsChanged();
+        }
+
+        /// <summary>
+        /// 把版本号写入 UpdateSetting 并同步 ProjectSettings。这是安装包版本的唯一写入口。
+        /// </summary>
+        /// <param name="version">完整版本号；为空时回落 UpdateSetting 默认版本。</param>
+        /// <param name="log">是否输出切换日志。</param>
+        private void ApplyAppVersion(string version, bool log = true)
+        {
+            var updateSetting = _cachedUpdateSetting ?? LoadUpdateSettingCached();
+            if (updateSetting == null)
+            {
+                return;
+            }
+
+            string before = updateSetting.GetVersion();
+            string normalized = updateSetting.SetVersion(version);
+            _appVersion = normalized;
+
+            // 复用 UpdateSetting 的统一同步入口，保证 UpdateSetting / ProjectSettings 一致
+            UpdateSettingEditor.SyncProjectInfoToPlayerSettings(updateSetting);
+
+            EditorUtility.SetDirty(updateSetting);
+            AssetDatabase.SaveAssets();
+
+            if (log && !string.Equals(before, normalized, StringComparison.Ordinal))
+            {
+                AddLog($"安装包版本：{before} → {normalized}（已同步 UpdateSetting 与 ProjectSettings）");
+            }
+        }
+
+        /// <summary>
+        /// 打开窗口/加载设置时对齐三处版本：以 UpdateSetting.Version 为权威源。
+        /// 若 ProjectSettings 被绕过工具直接改过，则回写 UpdateSetting，保证后续构建读到的是一致的值。
+        /// </summary>
+        private void SyncAppVersionOnLoad()
+        {
+            var updateSetting = _cachedUpdateSetting;
+            if (updateSetting == null)
+            {
+                _appVersion = PlayerSettings.bundleVersion ?? string.Empty;
+                return;
+            }
+
+            string settingVersion = updateSetting.GetVersion();
+            string playerVersion = PlayerSettings.bundleVersion ?? string.Empty;
+
+            if (!string.Equals(settingVersion, playerVersion, StringComparison.Ordinal))
+            {
+                Debug.LogWarning($"[BuildPipeline] 版本不一致：UpdateSetting={settingVersion}，ProjectSettings={playerVersion}。以 UpdateSetting 为准并回写 ProjectSettings。");
+            }
+
+            // 权威源是 UpdateSetting：一致性修复统一走 ApplyAppVersion（内置 no-op 判断）
+            ApplyAppVersion(settingVersion, log: false);
+        }
+
+        #endregion
 
         private void OnBuildTargetChanged()
         {
@@ -1711,7 +2885,7 @@ namespace TEngine
             _cachedToolbarStatus =
                 $"平台: {_buildTarget}  |  版本: {GetPreviewVersionText()}  |  资源包: {_cachedPackageSummary}";
             _cachedPublishPackagePreviewText = string.Join("\n", GetCurrentPackageNames().Select(packageName =>
-                $"{_publishRoot}/{PublishPlatformName}/{packageName}"));
+                ReleaseTools.GetPublishPackageDirectory(config, packageName, GetPreviewPackageVersion(config, packageName))));
 
             RebuildFlowSteps(config);
         }
@@ -1736,7 +2910,7 @@ namespace TEngine
 
             AddFlowStep(config.EnablePublishCopy,
                 "发布整理",
-                $"拷贝到 {config.PublishRoot}/{ReleaseTools.GetRemotePlatformName(config.BuildTarget)}/{{资源包名}}",
+                $"拷贝到 {ReleaseTools.GetPublishPackageDirectory(config, "{资源包名}", "{版本号}")}",
                 "发布整理未启用，跳过");
 
             AddFlowStep(config.MinimalPackage,
@@ -1748,7 +2922,9 @@ namespace TEngine
 
             AddFlowStep(config.BuildPlayer,
                 "构建 Player",
-                $"平台 {config.BuildTarget} | 输出 {config.PlayerOutputPath}",
+                config.CleanPlayerOutputDirectory
+                    ? $"平台 {config.BuildTarget} | 输出 {config.PlayerOutputPath} | 构建前清空输出目录"
+                    : $"平台 {config.BuildTarget} | 输出 {config.PlayerOutputPath}",
                 "Player 构建未启用，跳过");
 
             // 安装包构建已与 Player 解耦:改由「安装包配置」tab 的「一键构建安装包」按钮单独触发
@@ -1786,12 +2962,26 @@ namespace TEngine
                 : _packageVersion;
         }
 
+        /// <summary>发布目录预览用的包版本号：PerPackage 取各包版本，Unified 取统一版本。</summary>
+        private string GetPreviewPackageVersion(BuildConfig config, string packageName)
+        {
+            if (config.PackageVersionMode == PackageVersionMode.PerPackage && _perPackageVersions != null)
+            {
+                foreach (var entry in _perPackageVersions)
+                {
+                    if (string.Equals(entry.PackageName, packageName, StringComparison.Ordinal))
+                    {
+                        return string.IsNullOrWhiteSpace(entry.Version) ? "(自动生成)" : entry.Version;
+                    }
+                }
+            }
+
+            return string.IsNullOrWhiteSpace(config.PackageVersion) ? "(自动生成)" : config.PackageVersion;
+        }
+
         private string GetPreviewBuildPackageText()
         {
-            var packageName = GetSelectedBuildPackageName();
-            return string.IsNullOrWhiteSpace(packageName)
-                ? _cachedPackageSummary
-                : packageName;
+            return _cachedPackageSummary;
         }
 
         #endregion
@@ -1822,9 +3012,9 @@ namespace TEngine
             _buildHotFixDll = config.BuildHotFixDll;
             _buildPlayer = config.BuildPlayer;
             _playerOutputPath = config.PlayerOutputPath;
+            _cleanPlayerOutputDirectory = config.CleanPlayerOutputDirectory;
             _buildInstaller = config.BuildInstaller;
             _installerPlatform = config.InstallerPlatform;
-            _installerVersion = config.InstallerVersion;
             _isccPath = config.IsccPath;
             _installerAppName = config.InstallerAppName;
             _installerAppEnglishName = config.InstallerAppEnglishName;
@@ -1861,15 +3051,36 @@ namespace TEngine
                 BuildHotFixDll = _buildHotFixDll,
                 BuildPlayer = _buildPlayer,
                 PlayerOutputPath = _playerOutputPath,
+                CleanPlayerOutputDirectory = _cleanPlayerOutputDirectory,
                 BuildInstaller = _buildInstaller,
                 InstallerPlatform = _installerPlatform,
-                InstallerVersion = _installerVersion,
                 IsccPath = _isccPath,
                 InstallerAppName = _installerAppName,
                 InstallerAppEnglishName = _installerAppEnglishName,
                 InstallerPublisher = _installerPublisher,
                 InstallerPassword = _installerPassword,
                 InstallerWatermark = _installerWatermark,
+                InstallerOutputRoot = _installerOutputRoot,
+                InstallerPlatformSubfolder = _installerPlatformSubfolder,
+                DebkitAppTitle = _debkitAppTitle,
+                DebkitWslDistro = _debkitWslDistro,
+                DebkitPackageName = _debkitPackageName,
+                DebkitExecutable = _debkitExecutable,
+                DebkitLogo = _debkitLogo,
+                DebkitInstallDir = _debkitInstallDir,
+                DebkitSourceDir = _debkitSourceDir,
+                DebkitQualityDefault = _debkitQualityDefault,
+                DebkitGraphicsDefault = _debkitGraphicsDefault,
+                DebkitAutostart = _debkitAutostart,
+                DebkitAutostartDelay = _debkitAutostartDelay,
+                DebkitCreateDesktopIcon = _debkitCreateDesktopIcon,
+                DebkitCompress = _debkitCompress,
+                DebkitCompressLevel = _debkitCompressLevel,
+                DebkitDepends = _debkitDepends,
+                DebkitExtraArgs = _debkitExtraArgs,
+                DebkitWritableDirs = _debkitWritableDirs,
+                DebkitExclude = _debkitExclude,
+                DebkitCategories = _debkitCategories,
             };
             return config;
         }
@@ -1961,12 +3172,6 @@ namespace TEngine
 
         private bool SelectedBuildIncludesAssemblyPackage()
         {
-            var selectedPackageName = GetSelectedBuildPackageName();
-            if (!string.IsNullOrWhiteSpace(selectedPackageName))
-            {
-                return IsAssemblyPackage(selectedPackageName);
-            }
-
             return GetCurrentPackageNames().Any(IsAssemblyPackage);
         }
 
@@ -1983,38 +3188,64 @@ namespace TEngine
                 : "CodePackage";
         }
 
-        private string GetSelectedBuildPackageName()
+        private string[] GetRepairPackageOptions()
         {
-            if (string.Equals(_selectedBuildPackageName, AllBuildPackagesDisplayName, StringComparison.Ordinal))
-            {
-                return null;
-            }
-
-            if (GetCurrentPackageNames().Contains(_selectedBuildPackageName, StringComparer.Ordinal))
-            {
-                return _selectedBuildPackageName;
-            }
-
-            _selectedBuildPackageName = AllBuildPackagesDisplayName;
-            return null;
+            return GetCurrentPackageNames().ToArray();
         }
 
-        private string[] GetBuildPackageSelectionOptions()
+        private void OnRepairPackageChanged()
         {
-            var options = new List<string> { AllBuildPackagesDisplayName };
-            options.AddRange(GetCurrentPackageNames());
-            return options.ToArray();
-        }
-
-        private void OnBuildPackageSelectionChanged()
-        {
-            if (!GetBuildPackageSelectionOptions().Contains(_selectedBuildPackageName))
+            if (string.IsNullOrWhiteSpace(_repairPackageName) || !GetCurrentPackageNames().Contains(_repairPackageName, StringComparer.Ordinal))
             {
-                _selectedBuildPackageName = AllBuildPackagesDisplayName;
+                _repairPackageName = GetCurrentPackageNames().FirstOrDefault() ?? string.Empty;
+            }
+
+            if (string.IsNullOrWhiteSpace(_repairPackageVersion))
+            {
+                _repairPackageVersion = GetLatestBuiltVersion(_repairPackageName);
             }
 
             RefreshCachedTexts();
             Repaint();
+        }
+
+        /// <summary>该包在构建输出目录里最近的一个版本目录名；没有构建产物时回退到页面当前版本号。</summary>
+        private string GetLatestBuiltVersion(string packageName)
+        {
+            if (string.IsNullOrWhiteSpace(packageName))
+            {
+                return string.Empty;
+            }
+
+            var packageRoot = Path.Combine(ReleaseTools.GetBuildPlatformOutputRoot(CreateConfig()), packageName);
+            if (Directory.Exists(packageRoot))
+            {
+                var latest = Directory.GetDirectories(packageRoot)
+                    .Select(Path.GetFileName)
+                    .Where(x => !string.IsNullOrWhiteSpace(x) && !string.Equals(x, "OutputCache", StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(x => x, StringComparer.Ordinal)
+                    .FirstOrDefault();
+                if (!string.IsNullOrWhiteSpace(latest))
+                {
+                    return latest;
+                }
+            }
+
+            return _packageVersion;
+        }
+
+        private bool CanShowRepairInfo => !string.IsNullOrWhiteSpace(_repairPackageName) && !string.IsNullOrWhiteSpace(_repairPackageVersion);
+
+        private bool CanBuildRepairPackage => CanShowRepairInfo;
+
+        private string GetRepairPublishPreview()
+        {
+            var config = CreateConfig();
+            config.PackageVersion = _repairPackageVersion;
+            config.PackageVersionMode = PackageVersionMode.PerPackage;
+            var publishDir = ReleaseTools.GetPublishPackageDirectory(config, _repairPackageName, _repairPackageVersion);
+            var buildDir = Path.Combine(ReleaseTools.GetBuildPlatformOutputRoot(config), _repairPackageName, _repairPackageVersion);
+            return $"构建: {buildDir}\n发布: {publishDir}";
         }
 
         #endregion
@@ -2053,6 +3284,43 @@ namespace TEngine
         private void OpenPublishRoot()
         {
             EditorUtility.RevealInFinder(ReleaseTools.GetPublishOutputRoot(CreateConfig()));
+        }
+
+        /// <summary>是否自定义了安装包输出根目录（未自定义时不显示平台子目录开关）。</summary>
+        private bool IsInstallerOutputRootCustomized => !string.IsNullOrWhiteSpace(_installerOutputRoot);
+
+        private void ChooseInstallerOutputRoot()
+        {
+            var start = string.IsNullOrWhiteSpace(_installerOutputRoot)
+                ? ToAbsolutePath(BuildConfig.DefaultInstallerOutputRoot)
+                : ToAbsolutePath(_installerOutputRoot);
+            var selected = EditorUtility.OpenFolderPanel("选择安装包输出根目录", start, string.Empty);
+            if (string.IsNullOrEmpty(selected))
+            {
+                return;
+            }
+
+            _installerOutputRoot = ToProjectRelativePath(selected);
+            OnSettingsChanged();
+        }
+
+        private void ResetInstallerOutputRoot()
+        {
+            _installerOutputRoot = BuildConfig.DefaultInstallerOutputRoot;
+            _installerPlatformSubfolder = true;
+            OnSettingsChanged();
+        }
+
+        private void OpenInstallerOutputRoot()
+        {
+            var dir = InnoSetupBuilder.ResolveInstallerOutputDir(CreateConfig());
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            {
+                Debug.LogWarning($"[BuildPipeline] 安装包输出目录不存在：{dir}");
+                return;
+            }
+
+            EditorUtility.RevealInFinder(dir);
         }
 
         private void OpenPlayerOutputPath()
@@ -2135,7 +3403,6 @@ namespace TEngine
             {
                 AppName = _installerAppName,
                 AppEnglishName = _installerAppEnglishName,
-                InstallerVersion = _installerVersion,
                 Publisher = _installerPublisher,
                 ExeName = exeName,
                 Password = _installerPassword,
@@ -2255,16 +3522,83 @@ namespace TEngine
         private bool IsPublishCopyEnabled => _enablePublishCopy;
         private bool HasBuildLogs => _buildLogs.Count > 0;
 
-        // 安装包配置独立 tab：Windows 平台下显示 InnoSetup 配置，后续可扩展 Linux 安装包
-        // 注意：仅控制 UI 显隐；实际编译仍由 ExecuteBuild 在 Player 构建成功后按 Windows 平台触发
+        // 安装包配置独立 tab：Windows 显示 InnoSetup 配置，Linux 显示 debkit 配置
+        // 注意：仅控制 UI 显隐；Windows 的编译由 ExecuteBuild 在 Player 构建成功后触发，Linux 需到 WSL 里执行
         private bool IsWindowsInstallerPlatform => _installerPlatform == BuildTarget.StandaloneWindows64;
+        private bool IsLinuxInstallerPlatform => _installerPlatform == BuildTarget.StandaloneLinux64;
+        // Windows 沿用「勾选构建安装包才展开」；Linux 只要选中平台就展开配置（打包在 WSL 里执行，与本开关无关）
         private bool IsInstallerEnabled => IsWindowsInstallerPlatform && _buildInstaller;
+        private bool IsDebkitPanelVisible => IsLinuxInstallerPlatform;
 
         private static ValueDropdownList<BuildTarget> InstallerPlatformOptions => new ValueDropdownList<BuildTarget>
         {
-            { "Windows 64-bit", BuildTarget.StandaloneWindows64 },
-            // 后续 Linux 安装包配置扩展位
+            { "Windows 64-bit（InnoSetup）", BuildTarget.StandaloneWindows64 },
+            { "Linux 64-bit（debkit .deb）", BuildTarget.StandaloneLinux64 },
         };
+
+        private static ValueDropdownList<IssExtractSource> IssExtractSourceOptions => new ValueDropdownList<IssExtractSource>
+        {
+            { "模板脚本 (setup.iss)", IssExtractSource.Template },
+            { "实际编译脚本 (setup.generated.iss)", IssExtractSource.Generated },
+        };
+
+        // debkit 面板下拉项：只提供 debkit 接受的取值，避免把非法值写进 conf
+        private static ValueDropdownList<string> DebkitQualityOptions => new ValueDropdownList<string>
+        {
+            { "none（由程序决定）", "none" },
+            { "索引 0", "0" },
+            { "索引 1", "1" },
+            { "索引 2", "2" },
+            { "索引 3", "3" },
+            { "索引 4", "4" },
+            { "索引 5", "5" },
+        };
+
+        private static ValueDropdownList<string> DebkitGraphicsOptions => new ValueDropdownList<string>
+        {
+            { "none（Unity 自动挑）", "none" },
+            { "opengl（-force-glcore）", "opengl" },
+            { "vulkan（-force-vulkan）", "vulkan" },
+        };
+
+        private static ValueDropdownList<string> DebkitYesNoOptions => new ValueDropdownList<string>
+        {
+            { "yes", "yes" },
+            { "no", "no" },
+        };
+
+        private static ValueDropdownList<string> DebkitCompressOptions => new ValueDropdownList<string>
+        {
+            { "auto（自动挑）", "auto" },
+            { "pigz（多线程 gzip，最快）", "pigz" },
+            { "gzip", "gzip" },
+            { "xz（最小，最慢）", "xz" },
+            { "zstd（需 dpkg ≥ 1.21）", "zstd" },
+            { "none（不压缩）", "none" },
+        };
+
+        /// <summary>WSL 发行版下拉项：默认 + 本机探测到的发行版（wsl.exe -l -v，缓存 10 分钟）。</summary>
+        private static ValueDropdownList<string> DebkitWslDistroOptions
+        {
+            get
+            {
+                var options = new ValueDropdownList<string> { { "（默认发行版）", string.Empty } };
+                try
+                {
+                    foreach (var distro in DebkitConfig.ListWslDistros())
+                    {
+                        options.Add(distro.DisplayName, distro.Name);
+                    }
+                }
+                catch (Exception e)
+                {
+                    // 探测失败不影响面板使用，退化为只有「默认发行版」
+                    Debug.LogWarning($"[debkit] 枚举 WSL 发行版失败：{e.Message}");
+                }
+
+                return options;
+            }
+        }
 
         private static ValueDropdownList<BuildTarget> BuildTargetOptions => new ValueDropdownList<BuildTarget>
         {
@@ -2337,6 +3671,14 @@ namespace TEngine
             if (_packageVersionMode == PackageVersionMode.PerPackage)
             {
                 SyncPerPackageVersionList();
+                // 切换为独立模式时，把统一版本号同步到所有包，避免沿用各包之前残留的独立版本号
+                if (!string.IsNullOrWhiteSpace(_packageVersion))
+                {
+                    foreach (var entry in _perPackageVersions)
+                    {
+                        entry.Version = _packageVersion;
+                    }
+                }
             }
 
             OnSettingsChanged();
@@ -2531,5 +3873,61 @@ namespace TEngine
         }
 
         #endregion
+    }
+
+    /// <summary>
+    /// 安装包配置命名对话框：给「从模板创建」提供名称输入。
+    /// 用独立小窗口而不是往面板里塞临时字段，避免污染设置与面板布局。
+    /// </summary>
+    public sealed class InstallerNameDialog : EditorWindow
+    {
+        private string _label = string.Empty;
+        private string _value = string.Empty;
+        private Action<string> _onConfirm;
+
+        /// <summary>弹出命名框；确认且名称非空时回调（已 Trim）。</summary>
+        public static void Show(string title, string label, string defaultValue, Action<string> onConfirm)
+        {
+            var window = CreateInstance<InstallerNameDialog>();
+            window.titleContent = new GUIContent(title);
+            window._label = label;
+            window._value = defaultValue ?? string.Empty;
+            window._onConfirm = onConfirm;
+            window.minSize = new Vector2(380f, 84f);
+            window.maxSize = new Vector2(380f, 84f);
+            window.ShowUtility();
+            window.Focus();
+        }
+
+        private void OnGUI()
+        {
+            EditorGUILayout.Space(8f);
+            _value = EditorGUILayout.TextField(_label, _value);
+
+            EditorGUILayout.Space(10f);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("创建", GUILayout.Width(80f)))
+                {
+                    var name = (_value ?? string.Empty).Trim();
+                    if (name.Length <= 0)
+                    {
+                        EditorUtility.DisplayDialog("名称为空", "请填写配置名。", "好");
+                        return;
+                    }
+
+                    var callback = _onConfirm;
+                    Close();
+                    callback?.Invoke(name);
+                    return;
+                }
+
+                if (GUILayout.Button("取消", GUILayout.Width(80f)))
+                {
+                    Close();
+                }
+            }
+        }
     }
 }

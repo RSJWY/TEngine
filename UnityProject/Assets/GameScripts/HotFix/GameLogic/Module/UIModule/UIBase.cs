@@ -207,7 +207,7 @@ namespace GameLogic
             {
                 for (int i = 0; i < ListChild.Count; i++)
                 {
-                    ListChild[i].OnSortDepth();
+                    ListChild[i]._OnSortDepth();
                 }
             }
 

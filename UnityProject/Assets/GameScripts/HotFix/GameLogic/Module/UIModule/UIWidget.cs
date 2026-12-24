@@ -205,8 +205,8 @@ namespace GameLogic
                 return false;
             }
 
-            RestChildCanvas(parentUI);
             _parent = parentUI;
+            RestChildCanvas(parentUI);
             Parent.ListChild.Add(this);
             Parent.SetUpdateDirty();
             Inject();
@@ -216,6 +216,8 @@ namespace GameLogic
             OnCreate();
             OnRefresh();
             IsPrepare = true;
+            // 包含 Widget.OnCreate/OnRefresh 里直接增加的节点。
+            OwnerWindow?.RegisterHierarchy(transform);
 
             if (!visible)
             {
@@ -249,26 +251,7 @@ namespace GameLogic
 
         protected void RestChildCanvas(UIBase parentUI)
         {
-            if (parentUI == null || parentUI.gameObject == null)
-            {
-                return;
-            }
-
-            Canvas parentCanvas = parentUI.gameObject.GetComponentInParent<Canvas>();
-            if (parentCanvas == null)
-            {
-                return;
-            }
-
-            if (gameObject != null)
-            {
-                var listCanvas = gameObject.GetComponentsInChildren<Canvas>(true);
-                for (var index = 0; index < listCanvas.Length; index++)
-                {
-                    var childCanvas = listCanvas[index];
-                    childCanvas.sortingOrder = parentCanvas.sortingOrder + childCanvas.sortingOrder % UIModule.WINDOW_DEEP;
-                }
-            }
+            OwnerWindow?.RegisterHierarchy(transform);
         }
 
         #endregion
@@ -281,6 +264,7 @@ namespace GameLogic
         /// </summary>
         protected internal void OnDestroyWidget()
         {
+            OwnerWindow?.UnregisterHierarchy(transform);
             Parent?.SetUpdateDirty();
             
             RemoveAllUIEvent();

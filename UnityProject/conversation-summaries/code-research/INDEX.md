@@ -1,94 +1,73 @@
 # 代码研究索引
 
+> 本索引仅收录活跃或含待验项的代码研究；已落地/已被替代的过程稿已迁入 `archive/YYYY/`。
+> 新增条目按日期倒序追加到顶部，严格遵守单条 5~8 关键词、≤ 40 字结论；维护规范见 [项目文档维护规范](../../repowiki/zh/content/项目概述/项目文档维护规范.md)。
+
+## 2026-12-06
+- [UI 框架层级扩充评估 [待验]](./2026-12-06-ui-layer-extension-review.md)
+  - 关键词：UILayer、UIModule、UIWindow、UIWidget、HUD、Popup、GetTopVisibleWindow、UIEffectSortingOrder
+  - 结论：已扩八层并补排序显隐，29 项逻辑回归通过，Unity 待验。
+
+## 2026-12-05
+- [热更程序集清单与依赖顺序研究 [待验]](./2026-12-05-hot-update-assembly-manifest-load-order-research.md)
+  - 关键词：HotUpdateAssemblyManifest、CompilationPipeline、assemblyReferences、拓扑排序、ProcedureLoadAssembly、CodePackage
+  - 结论：已接入依赖优先清单同步与运行时加载，Player 验证待做。
+- [AudioModule 升级实现审核与修正 [待验]](./2026-12-05-audiomodule-upgrade-review.md)
+  - 关键词：AudioModule、AudioClipCache、AudioPlaybackScope、AudioLimitRegistry、AudioPreset、AudioPreviewService
+  - 结论：已修生命周期与工具边界，构建及 22 项回归通过，Unity 待验。
+
+## 2026-10-22
+- [场景切换加载页与“等待场景准备完毕”机制研究](./2026-10-22-scene-switch-loading-ui-research.md)
+  - 关键词：GameSceneModule、SwitchSceneUI、suspendLoad、IsSceneLoadDone、OnSceneReady、RegisterInitTask
+  - 结论：GameSceneModule 独占控制并落地阶段 3 初始化门闩，加载页可等业务就绪。
+
+## 2026-10-17
+- [BuildCLI 与 TEngine 打包工具对齐核查](./2026-10-17-buildcli-clibridge-alignment-check.md)
+  - 关键词：BuildCLI、CLIBridge、BuildRequestDTO、BuildFormState、EBuildPipeline、BuildTarget
+  - 结论：协议全对齐并修复 4 处枚举映射问题，28 项断言验证通过。
+- [YooAsset registry 包转本地 embedded 包研究](./2026-10-17-yooasset-embedded-package-conversion-research.md)
+  - 关键词：com.tuyoogame.yooasset、embedded、sync-yooasset-local.sh、YooAsset.asmdef、packages-lock.json
+  - 结论：包根在 Assets/YooAsset 且 GUID 一致，锁 3.0.6 零断链。
+- [构建产物不可发布目录（BackUpThisFolder/DoNotShip）处置研究](./2026-10-17-build-output-unshippable-folders-research.md)
+  - 关键词：BackUpThisFolder_ButDontShipItWithYourGame、IL2CPP、setup.iss、InnoSetupBuilder、Excludes、ValidatePlayerBuild
+  - 结论：属 IL2CPP 增量缓存须原地保留，用 iss Excludes 隔离。
+
 ## 2026-10-13
 - [ROCKEY-ARM Linux SDK 与 Win API 一致性研究及双平台接入实施](./2026-10-13-rockey-arm-linux-win-api-parity-research.md)
-  - 关键词：RockeyArmManager、RockeyArmNative、RockeyArmManager.Platform.cs、libRockeyARM.so、Dongle_d.dll、StdCall、Cdecl、Dongle_API.h、API一致性、Dongle_RunExeFile、锁内程序版、UNITY_EDITOR_WIN、UNITY_STANDALONE_LINUX、Plugins/ROCKEY平台子目录、udev规则inst、RockeyARM_Linux删除、ARMLicenseData缺失、MSBuild验证
-  - 结论：Linux 与 Win 的 Dongle_* API/错误码/结构体完全一致，仅库名与调用约定不同；已内建平台网关双平台共用锁内程序版主逻辑。
+  - 关键词：RockeyArmManager、libRockeyARM.so、Dongle_d.dll、StdCall、Cdecl、锁内程序版、双平台网关、设备绑定
+  - 结论：Linux 与 Win API 一致，已内建双平台网关。
 
 ## 2026-10-11
 - [Obfuz 介入 HybridCLR 热更流程的时机与冗余分析](./2026-10-11-obfuz-hybridclr-integration-research.md)
-  - 关键词：Obfuz热更介入、ObfuscationProcess、IPostBuildPlayerScriptDLLs、ObfuscateUtil、ObfuscateHotUpdateAssemblies、PrebuildCommandExt、GenerateAll编排、CompileAndObfuscateDll、混淆时机、StripAOTDlls之后MethodBridge之前、ValidateReferences、ObfuscatedHotUpdateAssemblies、BuildAndCopyDlls冗余、CompileDll两次、热更dll拷贝两次、pdb与Obfuz互斥、CopyPdbToAssetPath、CleanStalePdbFiles
-  - 结论：Obfuz 分「Player构建期混淆AOT」与「热更dll独立混淆」两入口；热更混淆须在 StripAOTDlls 后、MethodBridge/AOTGenericReference 前；已删除重复编译与重复拷贝，pdb 路径不变。
+  - 关键词：ObfuscationProcess、ObfuscateHotUpdateAssemblies、GenerateAll、StripAOTDlls、BuildAndCopyDlls、CopyPdbToAssetPath
+  - 结论：热更混淆在 Strip 后、MethodBridge 前，已删冗余编译拷贝。
 - [HybridCLR v8 → v9 API 变动清单](./2026-10-11-hybridclr-v8-v9-api-diff-research.md)
-  - 关键词：HybridCLR v9.0.1、v8.15.0、命名空间重构、HybridCLR.Editor取消、HybridCLR.CodeGen、HybridCLR.Mod、HybridCLR.Utils、Analyzer改名、MethodBridgeAnalyzer、AOTReferenceAnalyzer、AOTGenericReferenceWriter、GenerateMethodBridgeCppFile转public、CleanIl2CppBuildCache移除、PInvokeAnalyzer移除、HybridCLRSettings改ScriptableSingleton、Instance→instance、patchAOTAssemblies移除、linkPreserveLevel、SettingsUtil成员删减、RuntimeApi不变、SevenZip/UnityFS移除
-  - 结论：破坏面集中在 Editor 侧命名空间与少量类改名/设置字段删减，Runtime 与命令 API 稳定。
-- [Obfuz v4 + HybridCLR v9 升级影响研究](./2026-10-11-obfuz-v4-hybridclr-v9-migration-research.md)
-  - 关键词：Obfuz v4、HybridCLR v9.0.1、obfuz4hybridclr v4、PolymorphicDll移除、WaterMark禁用、EvalStackObfus失效、WaterMark彻底移除、enabledPasses掩码、SanitizePassMask、PresetAll、patchAOTAssemblies移除、HybridCLR.Editor命名空间取消、HybridCLRSettings.instance、BuildDLLCommand、ObfuzConfigWindow、BuildPipelineWindow、UpdateSettingEditor、CS0234、dnlib共存实验、sync-*-local.sh、il2cpp重装
-  - 结论：三包升 9.0.1/4.0.0/4.0.0、迁移 4 脚本并彻底移除 WaterMark/EvalStack 后 MCP 复检 0 错；dnlib 可共存；剩 il2cpp 重装。
+  - 关键词：HybridCLR、HybridCLRSettings、MethodBridgeAnalyzer、AOTReferenceAnalyzer、SettingsUtil、linkPreserveLevel
+  - 结论：破坏面集中在 Editor 命名空间与设置删减，Runtime 与命令 API 稳定。
+- [Obfuz v4 + HybridCLR v9 升级影响研究 [待验]](./2026-10-11-obfuz-v4-hybridclr-v9-migration-research.md)
+  - 关键词：Obfuz、HybridCLR、obfuz4hybridclr、enabledPasses、BuildDLLCommand、ObfuzConfigWindow
+  - 结论：三包升级并去 WaterMark/EvalStack 后 0 错，待重装 il2cpp。
 
 ## 2026-09-24
-- [TEngine 打包工具 Obfuz 与 AOT 元数据审查](./2026-09-24-obfuz-packaging-aot-audit.md)
-  - 关键词：Obfuz、BuildAndCopyDlls、CodePackage、HotDll、AOTMetadataManifest、PolymorphicDll、BuildTarget、ENABLE_OBFUZ、LoadMetadataForAOTAssembly、GenerateAll、SessionState、程序集重载、YooAsset BuildParameters、AssembliesPostIl2CppStrip、ObfuscationProcess
-  - 结论：Obfuz 与 HybridCLR 共用平台裁剪 AOT 目录；打包工具已增加手动 GenerateAll 入口，按混淆状态分流，清理多态注入后亦按状态再生成，待 Unity 验证。
+- [TEngine 打包工具 Obfuz 与 AOT 元数据审查 [待验]](./2026-09-24-obfuz-packaging-aot-audit.md)
+  - 关键词：Obfuz、BuildAndCopyDlls、CodePackage、AOTMetadataManifest、GenerateAll、AssembliesPostIl2CppStrip
+  - 结论：打包工具新增手动 GenerateAll 分流入口，待 Unity 实测验证。
 - [Obfuz 启用后业务模块发现失败](./2026-09-24-obfuz-module-discovery-failure.md)
-  - 关键词：Obfuz、GameLogic、ModuleSystem、RegisterModule、GameSceneModule、IGameSceneModule、UIJumpControl、IUIJumpControl、Type.GetType
-  - 结论：两组业务模块名被独立混淆，改为按依赖顺序显式注册以保留类型名混淆。
-- [UIEffect 与 UISoftMask 插件研究报告](./2026-09-24-uieffect-uisoftmask-research.md)
-  - 关键词：Coffee.UIEffect、Coffee.UISoftMask、UIEffectBase、UIEffectContext、UIEffectTweener、UIEffectPreset、UIEffectReplica、MaterialRepository、GraphicProxy、TmpProxy、SoftMask、SoftMaskable、MaskingShape、AlphaHitTestTarget、SoftMask.cginc、SOFTMASKABLE keyword、shader_feature_local_fragment、ToneFilter、ColorFilter、SamplingFilter、TransitionFilter、ShadowMode、GradationMode、DetailFilter、EdgeMode、RenderTexture降采样、脏标记传播、MaskingMethod.Subtract、Hidden/UI/Default (UIEffect)、Hidden/UI/Default (SoftMaskable)、shader双向注册、ProjectSettings映射
-  - 结论：UIEffect 通过材质级 shader 注入实现 8 大类视觉效果，UISoftMask 通过 RenderTexture 软遮罩替代原生 Mask 硬边 stencil，两者通过 shader 内嵌 SOFTMASKABLE 代码块和 ProjectSettings 双向 shader 映射实现协作。
+  - 关键词：Obfuz、ModuleSystem、RegisterModule、GameSceneModule、UIJumpControl、Type.GetType
+  - 结论：业务模块改按依赖顺序显式 RegisterModule，保留类型名混淆。
 
 ## 2026-08-29
 - [UIRawImage 扩展可行性研究](./2026-08-29-uirawimage-expansion-feasibility-research.md)
-  - 关键词：UIRawImage、RawImage、IMeshModifier、ModifyMesh、Graphic.UpdateGeometry、uvRect替代GetOuterUV、GetPixelAdjustedRect、圆角RoundedCorners、不规则图形Mask、RayCrossing、镜像Mirror仅Simple、RawImageEditor、UIImageDrawEditor复用、菜单GameObject/UI
-  - 结论：可行；BaseUIRawImage : RawImage, IMeshModifier 与 UIImage 同构，3 扩展 UV 改 uvRect 映射即可，Inspector 绘制函数可全复用。
+  - 关键词：UIRawImage、RawImage、IMeshModifier、ModifyMesh、uvRect、UIImageDrawEditor
+  - 结论：可行，BaseUIRawImage 同构于 UIImage，改 uvRect 可复用绘制。
 - [UIText 的 TextMeshPro 版本可行性研究](./2026-08-29-uitext-textmeshpro-version-research.md)
-  - 关键词：UIText、TextMeshProUGUI、OnPreRenderText、TMP_TextInfo、IMeshModifier不生效、每字符4顶点、characterSpacing原生、enableAutoSizing原生、SDF描边_OutlineWidth、VertexGradient、ResizeMeshInfo、meshInfo多材质、TMPShadowExtend、TMPGradientExtend、TMPCircleExtend、AdditionalCanvasShaderChannels
-  - 结论：可行；TMP 绕过 IMeshModifier 须用 OnPreRenderText 重写 Gradient/Circle/Shadow 三扩展，Spacing/BestFit/Outline 用原生能力，文档已存。
+  - 关键词：UIText、TextMeshProUGUI、OnPreRenderText、TMP_TextInfo、TMPShadowExtend、TMPGradientExtend
+  - 结论：可行，用 OnPreRenderText 重写三扩展，其余复用 TMP 原生能力。
 
 ## 2026-08-28
-- [Obfuz 多态 DLL（PolymorphicDll）机制研究](./2026-08-28-obfuz-polymorphic-dll-mechanism-research.md)
-  - 关键词：PolymorphicDll、GeneratePolymorphicDll、CODEPHPY签名、Image.cpp INIT_RAW_IMAGE、disableLoadStandardDll烧入App、PolymorphicRawImage、obfuz-samples WorkWithHybridCLR、混淆产物链式、补充元数据跟随、密钥冻结参数、GenerateAll注入libil2cpp
-  - 结论：enable 只管运行时支持，生成需显式调 GeneratePolymorphicDll；格式按文件头逐个识别可混用，补充元数据是否跟随由 disableLoadStandardDll 决定。
-- [DGame Obfuz 密钥加载处理分析与 TEngine 借鉴方案](./2026-08-28-dgame-obfuz-secret-loading-analysis.md)（方案 B 最终实施 + 动态密钥方案部分落地）
-  - 关键词：Obfuz密钥初始化实施、ObfuzRuntimeInitializer、RuntimeInitializeOnLoadMethod、AfterAssembliesLoaded、EncryptionService注入、DefaultStaticEncryptionScope、GeneratedEncryptionVirtualMachine、Resources.Load静态密钥、空值校验Log.Fatal、延迟报告、CheckFailureAndReport、ProcedureLaunch.OnEnter、LauncherMgr.ShowMessageBox、仅确认按钮Application.Quit、ENABLE_OBFUZ宏、!UNITY_EDITOR守卫、Obfuz FAQ禁止Editor跑混淆代码、EditorSimulateMode加载原始程序集、方案A已回退、ProcedureLoadAssembly恢复原状、动态密钥方案、DefaultDynamicEncryptionScope、assembliesUsingDynamicSecretKeys、EncryptionScopeProvider.GetScope、SetupDynamicSecretKeyAsync、YooAsset加载热更密钥、密钥迁移AssetRaw/DLL/Obfuz、密钥不随主包出包、密钥轮换后续editor页面、参数冻结矩阵、GameLogic动态scope、ProcedureLoadAssembly.Assembly.Load前初始化
-  - 结论：静态密钥用 AfterAssembliesLoaded 初始化（!UNITY_EDITOR 守卫），失败延迟到 ProcedureLaunch 弹框退出；动态密钥密钥文件已迁移到 AssetRaw/DLL/Obfuz（YooAsset 热更资源），方案在 ProcedureLoadAssembly.Assembly.Load 前用 YooAsset 加载初始化 DefaultDynamicEncryptionScope，密钥种子替换和轮换留待后续 editor 页面。
-- [DGame Obfuz 密钥加载处理分析与 TEngine 借鉴方案](./2026-08-28-dgame-obfuz-secret-loading-analysis.md)
-  - 关键词：Obfuz密钥、SetUpStaticSecretKey、EncryptionService、DefaultStaticEncryptionScope、GeneratedEncryptionVirtualMachine、Resources.Load密钥、ENABLE_OBFUZ宏、ProcedureLoadAssembly、密钥初始化时机、nonObfuscatedReferencingAssemblies、obfuscateObfuzRuntime、动态密钥未用、ObfuzConfigWindow、资源加密正交、ConstEncrypt/FieldEncrypt前置条件
-  - 结论：TEngine 编辑器侧 Obfuz 集成已强于 DGame，但运行时缺关键一环——ProcedureLoadAssembly 未初始化静态密钥，补上 SetUpStaticSecretKey + 引用跟随声明即完整。（已实施，见上方更新条目）
-- [DGame 与 TEngine 启动加载流程对比研究](./2026-08-28-dgame-vs-tengine-startup-flow-comparison.md)
-  - 关键词：启动流程对比、GameEntry、ProcedureLaunch、ProcedureInitPackage、ProcedureInitResources、ProcedureCreateDownloader、ProcedureDownloadFile、ProcedureLoadAssembly、GameStart.Entrance、GameApp.Entrance、RootModule、RuntimePackageEntry多包、本地版本回退、版本确认弹窗、PackageNote模式校验、指数退避重试、PDB缓存加载、AOTMetadataManifest动态列表、UpdateUIDefine、Obfuz密钥、LoadScene场景驱动、ShowWindow UI驱动
-  - 结论：TEngine 在多资源包/弱网容错/下载重试/PDB调试/动态AOT列表上完胜；DGame 轻量直观适合单包小项目。
+- [DGame Obfuz 密钥加载分析与 TEngine 方案 [待验]](./2026-08-28-dgame-obfuz-secret-loading-analysis.md)
+  - 关键词：ObfuzRuntimeInitializer、AfterAssembliesLoaded、DefaultStaticEncryptionScope、DefaultDynamicEncryptionScope、ProcedureLoadAssembly、ObfuzConfigWindow
+  - 结论：静/动态密钥运行时与配置页已落地，待换正式种子与真机链路验证。
 
-## 2026-08-27
-- [DGame AnimModule 迁移到 TEngine 研究记录](./2026-08-27-AnimModule迁移到TEngine.md)
-  - 关键词：AnimModule迁移、PlayableGraph、AnimPlayable、AnimClip、AnimMixer、AnimNode、AnimationWrapper、MemoryObject Alloc/Dealloc、InitFromPool/RecycleToPool、Module OnInit/Shutdown、IUpdateModule、ModuleSystem反射约定注册、DGameException→Exception、DLogger→Log、GameModule.Anim访问器、TEngine.Runtime程序集、3D动画图
-  - 结论：PlayableGraph 代码驱动 3D 动画图模块 9 文件迁移完成，MemoryObject OnRelease 拆分为 InitFromPool+RecycleToPool，Module OnCreate/OnDestroy→OnInit/Shutdown，靠反射约定自动注册无需手动，静态检查零残留待编译验证。
-- [DGame 可迁移功能评估与逐模块迁移指南](./2026-08-26-dgame-migration-evaluation-research.md)
-  - 关键词：DGame迁移、UI组件扩展、UIButton、UIImage、UIText、RichTextItem、ListPool、Pool、TEngine.Core、SetSpriteExtensions、GameModule.Resource、GameModule.Audio、DLogger→Log、ClickSound去Luban、SysSoundID、SoundConfigMgr、DOTween、Shader、Editor隔离、asmdef引用、HybridCLR热更
-  - 结论：第一梯队四组件迁移完成——ListPool 抽到 TEngine Core；UIButton 的 ClickSound 去 Luban 改用资源地址 string；RichTextItem 删 using DGame 天然兼容 TEngine SetSprite；零 DGame 残留，待 Unity 编译验证。
-- [DGame 模块迁移到 TEngine 研究记录](./2026-08-27-DGame模块迁移到TEngine.md)
-  - 关键词：FrameAnimModule迁移、GameObjectPoolModule迁移、MemoryObject、Spawn→Alloc、Singleton、OnDestroy→OnRelease、GameTimer→int timerId、ITimerModule、GameModule.Resource/Timer、FrameSpritePoolGenerator、SourceGenerator手写Gen、ModuleSystem反射约定注册、FrameAnimConfig替代ModelConfig、DGameLinkedList→LinkedList、UIFrameRawAnimatorAgent、RawImage.sprite.texture
-  - 结论：FrameAnimModule（含新建 UIFrameRawAnimatorAgent）与 GameObjectPoolModule 迁移完成，依赖映射全部对齐 TEngine；FrameSpritePool 的 Roslyn 生成器改手写 Gen.cs；模块靠反射约定自动注册无需手动；GameModule 新增 GameObjectPool 访问器；待 Unity 编译验证。
-
-## 2026-08-26
-- [DGame 可迁移功能评估与逐模块迁移指南](./2026-08-26-dgame-migration-evaluation-research.md)
-  - 关键词：DGame迁移评估、UI组件扩展、UIButton、UIImage、UIText、RichTextItem、SuperScrollView、LoopListView2、RedDotModule、RedDotNode、FrameAnimModule、FrameSpriteMgr、InputModule、AnimModule、GameObjectPoolModule、TextModule、GMPanel、GuideModule、迁移优先级、Luban依赖、Singleton对齐
-  - 结论：盘点 DGame 全部新增模块对比 TEngine 现状，输出三梯队迁移清单；第一梯队 UI 扩展+红点+序列帧无障碍可搬，第二梯队需 API 对齐，依赖 Luban 的暂不迁移。
-- [DGame ClientSaveData 存档系统深度分析](./2026-08-26-dgame-clientsavedata-research.md)
-  - 关键词：ClientSaveDataMgr、BaseClientSaveData、ClientSaveDataAttribute、ClientSaveDataHelper、SystemSaveData、PlayerPrefsUtil、JsonFile、PerRoleID、SaveDataVersion、OnUpgradeData、PopulateObject、懒迁移、坏档备份、corrupt、SaveAsync、SwitchToThreadPool、key冲突校验、单例缓存
-  - 结论：特性驱动注册+双存储后端+版本升级+懒迁移+坏档保护+异步写入的成熟存档框架，TEngine 完全无对应物。
-- [TEngine TimerModule vs DGame GameTimer 对比研究](./2026-08-26-tengine-timer-vs-dgame-gametimer-research.md)
-  - 关键词：TimerModule、GameTimer、GameTimerModule、ITimerModule、TimerHandler、DGameLinkedList、LoopCount、坏帧处理、isUnscaled、句柄、节点池、系统定时器
-  - 结论：DGame GameTimer 是 TEngine TimerModule 改良版——对象引用句柄、限定循环次数、坏帧 while+10 上限防栈溢出、双向链表+节点池 O(1) 删除。
-
-## 2026-08-22
-- [UpdateSetting.BuildAddress 与 YooAsset 内置资源复制链路研究](./2026-08-22-updatesetting-buildaddress-yooasset-research.md)
-  - 关键词：UpdateSetting、BuildAddress、isAutoAssetCopeToBuildAddress、YooAsset、BuildinFileRoot、GetStreamingAssetsRoot、DefaultYooFolderName、TaskCopyBuildinFiles、StreamingAssets、ReleaseTools、FullReleaseBuilder、死代码
-  - 结论：BuildAddress 是死配置零调用；YooAsset 内置资源复制走 BuildinFileRoot=StreamingAssets/package（由 DefaultYooFolderName 决定），与 BuildAddress 无关。
-
-## 2026-08-14
-- [Obfuz运行时初始化与混淆范围研究](./2026-08-14-obfuz-runtime-and-scope-research.md)
-  - 关键词：Obfuz、HybridCLR、EncryptionService、静态密钥、动态密钥、ObfuscationInstincts、ObfuscationTypeMapper、RegisterReflectionType、GameApp、GameLogic、GameProto、字段加密、符号混淆
-  - 结论：静态/动态 Scope 初始化顺序、热更新 DLL 加载后的类型注册时机、TypeMapper 使用边界、注册代码混淆规则、业务代码与数据结构的分层混淆策略。
-
-## 2026-08-13
-- [PDB加载与打包残留提醒研究](./2026-08-13-pdb-load-and-build-warning-research.md)
-  - 关键词：HybridCLR、PDB、Assembly.Load、DevelopmentBuild、BuildDLLCommand、YooAsset、打包检查、符号泄露
-  - 结论：梳理 PDB 生成、拷贝和运行时加载链路，以及构建与资源打包前的残留检测方案。
-- **issue3-pdb-and-build-mode** — HybridCLR pdb加载、YooAsset PackageNote、dev/release模式框架、启动匹配、obfuz骨架
-- **issue3-dev-release-mode-pdb-loading** — 阶段一实施：ENABLE_OBFUZ宏判断模式、PackageNote JSON存储、启动校验、运行时pdb加载、打包前残留检测
-
-## 2026-08-07
-- [场景枚举自动生成研究](./2026-08-07-scene-enum-auto-generate-research.md)
-  - 关键词：SceneType、SceneConstName、GameSceneModule、YooAsset Scenes Group、代码生成、枚举顺序稳定性
-  - 结论：定位场景配置的多处手工同步问题，并设计由 Editor 扫描场景资源生成枚举与双向映射的方案。
+## 年度归档
+- [2026 年历史代码研究归档（17 篇）](./archive/2026/) — 含已沉淀到 Wiki 的报告、8 月迁移评估/对比稿及 AudioModule 前置评审过程稿，追溯时按关键词检索目录。

@@ -19,6 +19,9 @@ namespace TEngine
 
     public class BuildConfig
     {
+        /// <summary>安装包输出根目录默认值（工程根相对路径）。</summary>
+        public const string DefaultInstallerOutputRoot = "./Releases/Installer/";
+
         // 基础设置
         public BuildTarget BuildTarget;
         public EBuildPipeline BuildPipeline = EBuildPipeline.ScriptableBuildPipeline;
@@ -54,11 +57,12 @@ namespace TEngine
         // 打包Player设置（Player 平台统一使用 BuildTarget，不再单独配置）
         public bool BuildPlayer;
         public string PlayerOutputPath = "";
+        // 构建 Player 前清空输出目录（输出文件所在目录），避免上一版残留文件混入产物/安装包
+        public bool CleanPlayerOutputDirectory = true;
 
         // InnoSetup 安装包设置（仅 Windows）
         public bool BuildInstaller;
         public BuildTarget InstallerPlatform = BuildTarget.StandaloneWindows64;
-        public string InstallerVersion = "";
         public string IsccPath = "";
         // 应用显示名(中文软件名),回写 setup.iss MyAppName;默认取 PlayerSettings.productName
         public string InstallerAppName = "";
@@ -70,6 +74,54 @@ namespace TEngine
         public string InstallerPassword = "";
         // 向导水印,回写 BrandWatermark;为空时回退用 Publisher
         public string InstallerWatermark = "";
+        // 选中的 Inno Setup 脚本(Releases/Windows/<name>.iss);为空回退 setup.iss
+        public string InstallerIssScript = "";
+        // 安装包输出根目录(相对工程根或绝对路径);空表示用历史默认 Releases/Windows/setup
+        public string InstallerOutputRoot = "";
+        // 是否在安装包输出根目录下按平台再分子目录(Windows/Linux),默认开启实现平台化隔离
+        public bool InstallerPlatformSubfolder = true;
+
+        // debkit 安装包设置（Linux；构建工具写入 Releases/Linux/appConfigs/<包名>.conf,打包仍在 WSL 里执行）
+        // 应用显示名,回写 APP_TITLE;为空时取 PlayerSettings.productName
+        public string DebkitAppTitle = "";
+        // Debian 包名,回写 PKG_NAME;默认由 productName 归一化(全小写,仅 a-z0-9 . + -)
+        public string DebkitPackageName = "";
+        // 主可执行文件名,回写 EXECUTABLE;默认取 Linux Player 产物名
+        public string DebkitExecutable = "";
+        // 图标源图(相对 SRC_DIR),回写 LOGO
+        public string DebkitLogo = "";
+        // 安装目录,回写 INSTALL_DIR;为空时用 /opt/<包名>
+        public string DebkitInstallDir = "";
+        // 打包源目录,回写 SRC_DIR;为空时用 Releases/Linux/build
+        public string DebkitSourceDir = "";
+        // 默认画质索引(none 表示不生成),回写 QUALITY_DEFAULT
+        public string DebkitQualityDefault = "none";
+        // 默认图形接口 opengl/vulkan/none,回写 GRAPHICS_DEFAULT
+        public string DebkitGraphicsDefault = "none";
+        // 装完默认开机自启 yes/no,回写 AUTOSTART_DEFAULT
+        public string DebkitAutostart = "yes";
+        // 自启延迟秒数,回写 AUTOSTART_DELAY
+        public string DebkitAutostartDelay = "3";
+        // 装包时是否建桌面快捷方式 yes/no,回写 CREATE_DESKTOP_ICON
+        public string DebkitCreateDesktopIcon = "yes";
+        // 压缩方式 auto/pigz/gzip/xz/zstd/none,回写 COMPRESS
+        public string DebkitCompress = "auto";
+        // 压缩级别 1-9,回写 COMPRESS_LEVEL
+        public string DebkitCompressLevel = "6";
+        // 依赖库(逗号分隔,| 表示二选一),回写 DEPENDS;为空时用 debkit 默认列表
+        public string DebkitDepends = "";
+        // 默认启动参数,回写 EXTRA_ARGS
+        public string DebkitExtraArgs = "";
+        // 需要交给运行用户写的安装目录子目录,回写 WRITABLE_DIRS
+        public string DebkitWritableDirs = "";
+        // 要从包里剔除的通配符,回写 EXCLUDE
+        public string DebkitExclude = "";
+        // 执行打包用的 WSL 发行版(wsl.exe -d 参数);为空表示用默认发行版。只影响面板命令,不写进 conf
+        public string DebkitWslDistro = "";
+        // 菜单分类,回写 CATEGORIES
+        public string DebkitCategories = "Utility;";
+        // 选中的 debkit 构建配置(Releases/Linux/appConfigs/<name>.conf);为空回退 <包名>.conf
+        public string DebkitConfFile = "";
 
         // CLI/batchmode 模式：跳过一切交互对话框（如 pdb 残留确认，自动清理继续），日志哨兵照常输出
         public bool HeadlessMode;
@@ -89,6 +141,13 @@ namespace TEngine
                 PlayerOutputPath = GetDefaultPlayerOutputPath(EditorUserBuildSettings.activeBuildTarget),
                 InstallerAppName = PlayerSettings.productName ?? string.Empty,
                 InstallerPublisher = PlayerSettings.companyName ?? string.Empty,
+                InstallerOutputRoot = DefaultInstallerOutputRoot,
+                InstallerPlatformSubfolder = true,
+                // debkit 默认值全部由 productName 派生，与 Linux Player 产物名保持一致
+                DebkitAppTitle = PlayerSettings.productName ?? string.Empty,
+                DebkitPackageName = DebkitConfig.SanitizePackageName(PlayerSettings.productName),
+                DebkitExecutable = System.IO.Path.GetFileName(GetDefaultPlayerOutputPath(BuildTarget.StandaloneLinux64)),
+                DebkitLogo = "logo.jpg",
             };
         }
 
@@ -195,6 +254,8 @@ namespace TEngine
         public string PackageName;
         public string PackageVersion;
         public string OutputDirectory;
+        /// <summary>发布整理后的目录（对齐运行时远端结构）；未启用发布整理时为空。</summary>
+        public string PublishDirectory;
         /// <summary>输出目录字节数（含 OutputCache 清理后的最终产物）。</summary>
         public long OutputSizeBytes;
     }

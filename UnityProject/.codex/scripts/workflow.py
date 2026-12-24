@@ -5,9 +5,11 @@ import argparse
 from pathlib import Path
 import sys
 
-from workflow_lib import checks, domains, regression
+from workflow_lib import (
+    asset_audit, checks, code_audit, codegen, config_audit, docs_audit, domains, preflight, regression, release,
+)
 from workflow_lib.core import (
-    Context, Run, WorkflowError, approve, blocked, project_lock, read_json, render_report,
+    Context, Run, WorkflowError, approve, blocked, clean_runs, project_lock, read_json, render_report,
 )
 from workflow_lib.unity import Unity
 
@@ -15,15 +17,49 @@ from workflow_lib.unity import Unity
 def parser():
     root = argparse.ArgumentParser(description=__doc__)
     root.add_argument("--project", type=Path, help="Explicit Unity project root (default: this script's project).")
+    root.add_argument("--repo-mode", choices=("auto", "framework", "project"), default="auto",
+                      help="Repository mode: auto (detect), framework (monorepo), or project (standalone).")
+    root.add_argument("--unity-exe", type=Path, help="Explicit Unity Editor executable path for batchmode backend.")
     commands = root.add_subparsers(dest="command", required=True)
     commands.add_parser("doctor", help="Read-only environment and project connection preflight.")
-    commands.add_parser("check", help="Validate instructions, links, and deterministic unit tests.")
+    commands.add_parser("check", help="Validate instructions, links, summary docs, and deterministic unit tests.")
+    clean = commands.add_parser("clean-runs", help="Prune historical .codex/runs/ directories while preserving approvals.")
+    clean.add_argument("--keep-last", type=int, default=30, help="Always keep the newest N runs (default: 30).")
+    clean.add_argument("--keep-days", type=int, default=14, help="Always keep runs newer than D days (default: 14).")
+    clean.add_argument("--include-failed", action="store_true", help="Also prune failed/incomplete historical runs.")
+    clean.add_argument("--dry-run", action="store_true", help="Report removable runs without deleting anything.")
+    docs_audit_cmd = commands.add_parser("docs-audit", help="Zero-dependency audit of conversation-summaries and code-research.")
+    docs_audit_cmd.add_argument("--strict", action="store_true", help="Fail if any budget or naming warnings are present.")
+    docs_audit_cmd.add_argument("--include-wiki", action="store_true", help="Also run RepoWiki link and orphan page audit.")
+    docs_audit_cmd.add_argument("--archive-candidates", action="store_true", help="List read-only archive candidates with suggested target paths.")
+    wiki_audit_cmd = commands.add_parser("wiki-audit", help="Zero-dependency RepoWiki link, orphan page, and sensitive path audit.")
+    wiki_audit_cmd.add_argument("--strict", action="store_true", help="Fail on broken relative links or orphan pages.")
+    pf_cmd = commands.add_parser("preflight", help="Change-aware minimal verification routed by Git/SVN diff.")
+    pf_cmd.add_argument("--staged", action="store_true", help="Inspect only staged Git changes.")
+    pf_cmd.add_argument("--base", help="Compare against a Git base ref (base...HEAD).")
+    pf_cmd.add_argument("--paths", nargs="+", help="Explicit project-relative paths instead of VCS diff.")
+    pf_cmd.add_argument("--skip-build", action="store_true", help="Skip dotnet build even when C# files changed.")
+    cc_cmd = commands.add_parser("commit-check", help="Pre-commit hygiene check for secrets, temp scripts, .cs BOM/CRLF, and message format.")
+    cc_cmd.add_argument("--message-file", type=Path, help="Optional commit message file to validate.")
+    cc_cmd.add_argument("--staged", action="store_true", help="Inspect only staged Git changes.")
+    cc_cmd.add_argument("--paths", nargs="+", help="Explicit project-relative paths to check.")
+    cc_cmd.add_argument("--strict", action="store_true", help="Treat warnings (CRLF, non-Chinese subject, generated-only edits) as failures.")
+    code_audit_cmd = commands.add_parser("code-audit", help="Zero-dependency static C#/asmdef audit against TEngine Fork rules.")
+    code_audit_cmd.add_argument("--paths", nargs="+", help="Optional files or directories to audit instead of default roots.")
+    code_audit_cmd.add_argument("--strict", action="store_true", help="Treat warnings as failures.")
+    config_audit_cmd = commands.add_parser("config-audit", help="Zero-dependency audit of YooAsset/UpdateSetting/RuntimeConfig/Codegen.")
+    config_audit_cmd.add_argument("--release-check", action="store_true", help="Upgrade release-blocking warnings (stale StreamingAssets, loopback endpoints) to errors.")
+    config_audit_cmd.add_argument("--strict", action="store_true", help="Treat remaining warnings as failures.")
+    asset_audit_cmd = commands.add_parser("asset-audit", help="Zero-dependency audit of .meta, GUID uniqueness, offline Missing Script, and UI prefabs.")
+    asset_audit_cmd.add_argument("--paths", nargs="+", help="Optional .prefab/.unity files or directories to scan.")
+    asset_audit_cmd.add_argument("--strict", action="store_true", help="Treat warnings as failures.")
     verify = commands.add_parser("verify", help="Run the selected validation profile.")
     verify.add_argument("--profile", choices=("docs", "code", "unity", "full"), required=True)
     verify.add_argument("--test-filter", default="TEngine.Workflow", help="Explicit test selection, never all third-party tests.")
     verify.add_argument("--filter-type", choices=("assembly", "testName", "category"), default="assembly")
     verify.add_argument("--timeout", type=int, default=300)
     verify.add_argument("--asset", action="append", default=[], help="Explicit asset path to validate; repeat as needed.")
+    verify.add_argument("--with-luban", action="store_true", help="Explicitly enable Luban stages in full profile.")
     approval = commands.add_parser("approve", help="Record a human confirmation after reviewing a preview.")
     approval.add_argument("--plan", required=True, type=Path)
     approval.add_argument("--by", required=True)
@@ -67,6 +103,33 @@ def parser():
     apply = sub.add_parser("apply")
     apply.add_argument("--plan", type=Path, required=True)
     apply.add_argument("--approval", type=Path, required=True)
+    rel = commands.add_parser("release", help="Controlled release preflight, CLIBridge preview/apply, and artifact diff.")
+    rel_sub = rel.add_subparsers(dest="action", required=True)
+    rel_pre = rel_sub.add_parser("preflight", help="Run offline release readiness gates before building.")
+    rel_pre.add_argument("--target", default="StandaloneWindows64", help="Build target (StandaloneWindows64, StandaloneLinux64, Android, etc.).")
+    rel_pre.add_argument("--skip-build", action="store_true", help="Skip dotnet solution build in preflight.")
+    rel_prev = rel_sub.add_parser("preview", help="Validate request JSON and create a high-risk approval plan.")
+    rel_prev.add_argument("--config", type=Path, required=True, help="Path to CLIBridge request JSON.")
+    rel_apply = rel_sub.add_parser("apply", help="Execute approved TEngine.CLIBridge.Run via headless Unity batchmode.")
+    rel_apply.add_argument("--plan", type=Path, required=True)
+    rel_apply.add_argument("--approval", type=Path, required=True)
+    rel_apply.add_argument("--timeout", type=int, default=1800)
+    rel_diff = rel_sub.add_parser("diff", help="Compare package/player/bundle sizes between two releases.")
+    rel_diff.add_argument("--base", type=Path, required=True, help="Base run directory, build-result.json, or artifact directory.")
+    rel_diff.add_argument("--head", type=Path, required=True, help="Head run directory, build-result.json, or artifact directory.")
+    rel_diff.add_argument("--max-growth-mb", type=float, default=20.0, help="Warn when growth exceeds this threshold in MB.")
+    rel_diff.add_argument("--strict", action="store_true", help="Fail when size growth exceeds threshold.")
+    cg = commands.add_parser("codegen", help="Headless Unity code generation via WorkflowBatchBridge (preview -> approve -> apply).")
+    cg_sub = cg.add_subparsers(dest="action", required=True)
+    cg_prev = cg_sub.add_parser("preview", help="Create a codegen approval plan.")
+    cg_prev.add_argument("--target", choices=codegen.VALID_TARGETS, required=True)
+    cg_prev.add_argument("--output-dir", help="Optional output directory override (for databinding).")
+    cg_prev.add_argument("--build-target", help="Optional Unity BuildTarget override (for hotfix-dll).")
+    cg_apply = cg_sub.add_parser("apply", help="Execute approved codegen target via headless Unity batchmode.")
+    cg_apply.add_argument("--plan", type=Path, required=True)
+    cg_apply.add_argument("--approval", type=Path, required=True)
+    cg_apply.add_argument("--verify-build", action="store_true", help="Run dotnet build after codegen succeeds.")
+    cg_apply.add_argument("--timeout", type=int, default=600)
     return root
 
 
@@ -74,12 +137,56 @@ def dispatch(run, args):
     if args.command == "doctor":
         checks.doctor(run)
     elif args.command == "check":
+        run.step("summary-docs-audit", lambda: checks.summary_docs(run.context))
         run.step("skill-and-document-structure", lambda: checks.structure(run.context))
         run.step("workflow-unit-tests", lambda: checks.unit_tests(run))
+    elif args.command == "clean-runs":
+        run.step("clean-runs", lambda: clean_runs(
+            run.context,
+            keep_last=args.keep_last,
+            keep_days=args.keep_days,
+            include_failed=args.include_failed,
+            dry_run=args.dry_run,
+            exclude_run_id=run.path.name,
+        ))
+    elif args.command == "docs-audit":
+        run.step("summary-docs-audit", lambda: checks.summary_docs(
+            run.context,
+            strict=args.strict,
+            include_wiki=args.include_wiki,
+            archive_candidates_only=args.archive_candidates,
+        ))
+    elif args.command == "wiki-audit":
+        run.step("wiki-audit", lambda: docs_audit.audit_wiki(run.context.project, strict=args.strict))
+    elif args.command == "preflight":
+        preflight.preflight(
+            run,
+            staged=args.staged,
+            base_ref=args.base,
+            paths=args.paths,
+            skip_build=args.skip_build,
+        )
+    elif args.command == "commit-check":
+        run.step("commit-check", lambda: preflight.commit_check(
+            run.context,
+            message_file=args.message_file,
+            staged=args.staged,
+            paths=args.paths,
+            strict=args.strict,
+        ))
+    elif args.command == "code-audit":
+        run.step("code-audit", lambda: code_audit.audit(run.context, paths=args.paths, strict=args.strict))
+    elif args.command == "config-audit":
+        run.step("config-audit", lambda: config_audit.audit(run.context, release_check=args.release_check, strict=args.strict))
+    elif args.command == "asset-audit":
+        run.step("asset-audit", lambda: asset_audit.audit(run.context, paths=args.paths, strict=args.strict))
     elif args.command == "verify":
         if args.timeout < 1 or not args.test_filter.strip():
             raise WorkflowError("Timeout and test filter must be nonempty/positive.")
-        checks.verify(run, args.profile, args.test_filter, args.filter_type, args.timeout, args.asset)
+        checks.verify(
+            run, args.profile, args.test_filter, args.filter_type, args.timeout, args.asset,
+            with_luban=args.with_luban,
+        )
     elif args.command == "approve":
         run.step("approval-record", lambda: approve(run, args.plan, args.by, args.reason, args.high_risk))
     elif args.command == "unity":
@@ -123,6 +230,23 @@ def dispatch(run, args):
                     run.step("prefab-preview", lambda: domains.ui_preview(run, args.json, args.config, args.prefab, args.legacy_text))
                 else:
                     run.step("prefab-bake", lambda: Unity(run).apply(read_json(args.plan), args.approval))
+    elif args.command == "release":
+        if args.action == "preflight":
+            release.preflight(run, target=args.target, run_build=not args.skip_build)
+        elif args.action == "diff":
+            run.step("release-diff", lambda: release.diff(args.base, args.head, max_growth_mb=args.max_growth_mb, strict=args.strict))
+        else:
+            with project_lock(run.context):
+                if args.action == "preview":
+                    run.step("release-preview", lambda: release.preview(run, args.config))
+                else:
+                    run.step("release-apply", lambda: release.apply(run, read_json(args.plan), args.approval, timeout=args.timeout))
+    elif args.command == "codegen":
+        with project_lock(run.context):
+            if args.action == "preview":
+                run.step("codegen-preview", lambda: codegen.preview(run, args.target, output_dir=args.output_dir, build_target=args.build_target))
+            else:
+                run.step("codegen-apply", lambda: codegen.apply(run, read_json(args.plan), args.approval, verify_build=args.verify_build, timeout=args.timeout))
 
 
 def runtime_status(unity, path):
@@ -151,7 +275,7 @@ def main(argv=None):
             print(str(exc), file=sys.stderr)
             return 2
     try:
-        context = Context(args.project)
+        context = Context(args.project, repo_mode=args.repo_mode, unity_exe=args.unity_exe)
     except WorkflowError as exc:
         print(str(exc), file=sys.stderr)
         return 2
@@ -170,8 +294,28 @@ def main(argv=None):
         print(f"  {step['name']}: {step['status']}")
         if step.get("message"):
             print("    " + step["message"])
-        elif step.get("result") and args.command not in ("verify", "check", "doctor"):
-            print("    " + str(step["result"]))
+        elif step.get("result") and args.command not in ("verify", "check", "doctor", "preflight"):
+            res = step["result"]
+            if isinstance(res, dict) and "countsByRule" in res:
+                summary = {
+                    k: res[k]
+                    for k in ("scannedFiles", "scannedAsmdefs", "scannedYamlAssets", "scannedUiPrefabs",
+                              "errorCount", "warningCount", "suppressedCount", "countsByRule")
+                    if k in res
+                }
+                print("    " + str(summary))
+            elif isinstance(res, dict) and "pageCount" in res and "orphanPages" in res:
+                summary = {
+                    "pageCount": res["pageCount"],
+                    "entryFile": res["entryFile"],
+                    "reachableCount": res["reachableCount"],
+                    "orphanCount": len(res["orphanPages"]),
+                    "errorCount": res["errorCount"],
+                    "warningCount": res["warningCount"],
+                }
+                print("    " + str(summary))
+            else:
+                print("    " + str(res))
     return code
 
 

@@ -1,7 +1,7 @@
 # DGame Utility 散件迁移到 TEngine（第二梯队）
 
 > 日期：2026-08-27
-> 关联研究：[DGame 可迁移功能评估与逐模块迁移指南](./code-research/2026-08-26-dgame-migration-evaluation-research.md)
+> 关联研究：[DGame 可迁移功能评估与逐模块迁移指南](./code-research/archive/2026/2026-08-26-dgame-migration-evaluation-research.md)
 > 关联总结：[DGame UI 组件扩展迁移（第一梯队）](./2026-08-27-dgame-ui-expansion-migration-summary.md)
 
 ## 背景

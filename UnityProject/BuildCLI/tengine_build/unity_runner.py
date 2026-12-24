@@ -27,6 +27,7 @@ _SENTINELS = {
     "buildPlayer": ("[TEngineCLI] ========== Player 构建完成 ==========", "[TEngineCLI] Player 构建失败。"),
     "publish": ("[TEngineCLI] ========== 发布整理完成 ==========", "[TEngineCLI] 发布整理失败。"),
     "buildInstaller": ("[TEngineCLI] ========== 安装包构建完成", "[TEngineCLI] 安装包构建失败："),
+    "buildLinuxInstaller": ("[TEngineCLI] ========== Linux 安装包构建完成", "[TEngineCLI] Linux 安装包构建失败："),
     "hotfixDll": ("[TEngineCLI] ========== 热更 DLL 编译拷贝完成 ==========", None),
     "generateAll": ("[TEngineCLI] ========== GenerateAll 完成 ==========", None),
     "syncAotManifest": ("[TEngineCLI] ========== AOT 元数据清单同步完成 ==========", None),

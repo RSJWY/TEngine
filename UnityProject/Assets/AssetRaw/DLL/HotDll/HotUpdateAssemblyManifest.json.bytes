@@ -1,0 +1,6 @@
+{
+    "HotUpdateAssemblies": [
+        "GameProto.dll",
+        "GameLogic.dll"
+    ]
+}

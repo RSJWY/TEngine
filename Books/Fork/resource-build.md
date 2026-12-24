@@ -218,7 +218,7 @@ Releases/
 
 - `setup.iss` 需用户自行放入 `Releases/Windows/setup.iss` 后 InnoSetup 流程才可用；缺失时 `InnoSetupBuilder.BuildInstaller` 抛 `FileNotFoundException` 并提示路径。
 - `setup.iss` 的 `OutputDir` 需指向 `Releases/Windows/setup`，`Source` 需指向 `Releases/Windows/build`（脚本内容由用户维护，本工具回写 `MyAppName`/`MyAppVersion`/`MyAppPublisher`/`MyAppExeName`/`MyAppPassword`/`BrandWatermark` 六项，`MyAppId` 不回写，详见下文「iss 变量输入补全」）。
-- Linux 安装包方案待定，本次仅建好 `Releases/Linux/build/` 的 Player 输出。
+- Linux 安装包方案当时待定，仅建好 `Releases/Linux/build/` 的 Player 输出（2026-10-29 起已由 `Releases/Linux/` 下的 debkit 落地，见下文「Linux debkit 安装包」一节）。
 - YooAsset 内置资源复制链路（`BuildinFileRoot = GetStreamingAssetsRoot()` → `Assets/StreamingAssets/package/`）不受影响，与 `OutputRoot` 相互独立。
 
 ### 关键文件
@@ -315,6 +315,95 @@ Releases/
 
 - `UnityProject/conversation-summaries/2026-08-24-innosetup-build-hardening-plan.md`
 
+## 安装包版本统一与 iss 参数提取回填
+
+### 背景
+
+安装包版本原先是窗口里的独立覆盖字段，与工程版本号脱节，容易出现「Player 一个版本、安装包另一个版本」的错位；iss 脚本参数此前只支持面板 → 脚本单向回写，手工改过脚本后无法把改动带回面板。
+
+### 改动摘要
+
+- `UpdateSetting` 新增 `Version` 字段与 `GetVersion()`，改动时同步写入 `PlayerSettings.bundleVersion`（Project Settings 的 TEngine/UpdateSettings 页可见）。
+- 安装包「安装包版本」取消独立覆盖，固定取 `UpdateSetting.Version`，由 `InnoSetupBuilder.ResolveInstallerVersion()` 回写 iss 的 `MyAppVersion`；窗口只保留一行只读显示，`BuildConfig`/`BuildPipelineSetting`/`CLIBridge`/BuildCLI 表单中的 `InstallerVersion` 字段与持久化配置一并移除。
+- 「安装包配置」InnoSetup 安装包区新增「提取来源 + 从脚本提取」：来源可选模板 `setup.iss` 或实际编译脚本 `setup.generated.iss`，解析 `#define` 值并弹出差异预览，确认后回填应用名称/软件英文名/发布者/安装密码/发布者水印五个字段；缺失或重复的键不阻断提取、逐条警告并跳过。该项为「多配置档案按所选脚本回填」铺路。
+
+### 关键文件
+
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/InnoSetupBuilder.cs`
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/BuildPipelineWindow.cs`
+- `UnityProject/Assets/TEngine/Runtime/Core/UpdateSetting.cs`
+
+## Linux debkit 安装包（WSL 一键打 deb）
+
+### 背景
+
+Linux Player 产物原先只有裸目录，缺少与 Windows Inno Setup 对应的安装包形态：无开始菜单项、无桌面快捷方式，卸载与开机自启无从谈起。
+
+### 改动摘要
+
+- 新增 `Releases/Linux/` 下的 debkit：`debkit.sh` 唯一入口 + `lib/`（common/icons/wizard/progress）+ `templates/`（launcher/appctl/desktop/postinst/prerm/postrm）+ `appConfigs/` 配置示例 + README/NOTES。把 Unity Linux Player 目录封装成 `.deb`，装完自带开始菜单项、桌面快捷方式、可开关的开机自启、画质档位与图形接口切换。
+- 打包窗口「安装包配置」平台选 Linux 后，debkit 面板新增 WSL 发行版下拉：调 `wsl.exe -l -v` 探测（UTF-16LE 解码、缓存 10 分钟），带「刷新列表」按钮。
+- 新增「构建安装包」按钮：写 `appConfigs/<包名>.conf` 后在选定发行版里执行 `debkit.sh`，stdout/stderr 分帧回显到构建日志，结束后校验并报出 `output/<包名>_<版本>_<架构>.deb` 路径与体积；「快速构建」的 Linux 安装包阶段改走同一条执行链路，不再只打印提示。
+- 打包命令同时给出 Windows 侧（`wsl.exe -d ... -- bash -lc`）与 WSL 内两种形态，复制按钮复制前者；补 WSL↔Windows 路径互转与产物路径校验；源目录缺失时提示先构建 Linux Player。
+- `.gitattributes` 补 `*.sh` / `*.in` / `*.conf` 的 `eol=lf`（CRLF 会破坏脚本与配置），`.gitignore` 忽略 debkit 的 `output/` 与 `work/` 运行产物。
+
+### 使用方式
+
+面板路径：`Build/打包工具窗口 → 安装包配置 → 平台选择 Linux`。选发行版、填好 debkit 参数后点「构建安装包」；命令行走 BuildCLI 的 `buildLinuxInstaller` 动作。debkit 自身用法见 `Releases/Linux/` 内的 README 与 NOTES。
+
+### 注意事项
+
+- 需要本机已安装 WSL 且至少一个发行版；debkit 在 WSL 内执行，依赖发行版自带的打包基础工具。
+- 打包输入是 `Releases/Linux/build/` 的 Linux Player 产物，目录缺失时先构建 Linux Player。
+- `appConfigs/*.conf` 是唯一变体来源；conf 里的手工改动会被「写入配置」按当前面板字段覆盖，改字段前先「从配置回读」。
+
+### 关键文件
+
+- `UnityProject/Releases/Linux/debkit.sh`、`UnityProject/Releases/Linux/lib/`、`UnityProject/Releases/Linux/templates/`、`UnityProject/Releases/Linux/appConfigs/example.conf`
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/DebkitConfig.cs`
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/BuildPipelineWindow.cs`
+
+## 安装包多配置档案（Windows 多 iss / Linux 多 conf）
+
+### 背景
+
+此前 Windows 只有一份 `setup.generated.iss`、Linux conf 文件名被包名绑定，一套工程无法同时维护多份安装包变体（不同客户/渠道的应用名、密码、水印），差异只能靠构建前来回手改。
+
+### 改动摘要
+
+- 原则：**文件即变体，模板只读**。两平台各自用原生文件格式承载变体，工具只负责「选哪一份 + 编译」，差异直接 `git diff` 对应文件即可。
+- Windows：`setup.iss` 保留为唯一模板，构建过程永不回写；每份配置对应一份编辑脚本 `setup.<配置名>.iss`（默认配置名 `generated`，与历史 `setup.generated.iss` 一致、无需迁移）。面板「iss 配置」切换后按落盘脚本回填 6 项 `#define`，构建只回写所选脚本。
+- Linux：`appConfigs/*.conf` 即变体，写入 / 回读 / 预览 / WSL 打包全部作用于所选 conf，实际执行为 `debkit.sh -c appConfigs/<配置名>.conf`。
+- 两平台均新增「从模板创建」：弹窗填配置名即生成并切换。Windows 以 `setup.iss` 为模板生成 `setup.<配置名>.iss`（同名只切换、不覆盖）；Linux 以 `example.conf` 键集为模板、用面板字段生成 `appConfigs/<配置名>.conf`（同名先确认覆盖）。
+- `BuildConfig`/`BuildPipelineSetting` 新增 `InstallerIssScript`（存配置名）/ `DebkitConfFile` 持久化字段；未选择时分别回退默认配置 `generated` 与 `<包名>.conf`，与旧行为一致。
+- BuildCLI：新增 `installerIssScript` / `debkitConfFile` / `debkitDistro` 三字段（随预设与 `_last_session` 保存）与 `buildLinuxInstaller` 动作，CLI 增加 `--iss-script` / `--debkit-conf` / `--debkit-distro` 参数。
+
+### 使用方式
+
+新增变体：面板「从模板创建」填配置名生成，或手工放一份同名文件；删除变体 = 删除文件。命令行示例：
+
+```powershell
+python -m tengine_build --no-gui run --action buildInstaller --iss-script customer-a
+python -m tengine_build --no-gui run --action buildLinuxInstaller --debkit-conf example.conf --debkit-distro ai-dev
+```
+
+### 注意事项
+
+- `MyAppId` 仍只在脚本中手工维护、不由面板覆盖；切换变体后先按所选脚本载入参数再回写，避免抹掉该变体自带的身份信息。
+- iss/conf 均不做继承或 include 合成，也不支持跨平台共用一份变体定义与批量矩阵出包。
+- Windows 侧一切写入仍只落在 `setup.<配置名>.iss` 编辑脚本，「模板不回写」的不变量保持不变。
+
+### 关键文件
+
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/InnoSetupBuilder.cs`（`ListIssConfigs` / `SelectIssConfig` / `GetIssFileName` / `BuildInstaller` 按所选配置参数化）
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/DebkitConfig.cs`（`ListConfFiles` / `GetConfPathByFile` / `WriteConfig` / `BuildWslCommand`）
+- `UnityProject/Assets/TEngine/Editor/ReleaseTools/BuildPipelineWindow.cs`、`BuildConfig.cs`、`BuildPipelineSetting.cs`、`CLIBridge.cs`
+- `UnityProject/BuildCLI/tengine_build/`（app / cli / config_store / dto）
+
+### 相关记录
+
+- `UnityProject/.plans/2026-10-30-installer-profiles-multi-config.md`（方案归档，含命名定案与验证记录）
+
 ## 资源清单加密（Manifest Encryption）
 
 ### 背景
@@ -373,7 +462,7 @@ Editor 模拟模式（`EditorSimulateMode`）不经过真实构建清单，清�
 
 ### 注意事项
 
-- 一键构建安装包仍要求 Windows Player 输出为 `Releases/Windows/build`，可用路径旁「规范化路径」纠正。
+- 一键构建安装包不再强制 Windows Player 使用默认路径：按配置解析 exe 与构建目录，并把生成 iss 的 `[Files] Source` 同步到实际路径（默认路径仍写 `build\*`）；构建目标不是 Windows 时回退默认 Windows 路径。平台不符或前置构建失败时，拦截信息同时输出到 Console。
 - 手填的绝对路径（`Path.IsPathRooted`）保持原样使用，不做转换。
 
 ### 关键文件
@@ -561,7 +650,7 @@ python -m tengine_build --no-gui run --action buildAb --target StandaloneWindows
 - batchmode 是独立 Unity 进程：**必须先关闭已打开的 Unity Editor**（Library 锁互斥），否则启动失败。
 - Player 构建需要 GPU，batchmode 不加 `-nographics`。
 - Python 侧配置（预设/会话）存 `BuildCLI/presets/*.json`，不回写 `BuildPipelineSetting.asset`；「从 Unity 窗口配置读取」为单向导入。
-- 安装包（InnoSetup）构建暂未纳入 CLI，仍走打包窗口。
+- 安装包已纳入 CLI：Windows 走 `buildInstaller` 动作（`--iss-script` 选 iss 配置），Linux 走 `buildLinuxInstaller` 动作（`--debkit-conf` / `--debkit-distro` 选 conf 与 WSL 发行版），三字段随预设与 `_last_session` 保存，见上文「安装包多配置档案」。
 - `.venv/`、`logs/*`、`presets/_last_session.json` 已在 `BuildCLI/.gitignore` 中忽略。
 
 ### 关键文件
@@ -570,3 +659,101 @@ python -m tengine_build --no-gui run --action buildAb --target StandaloneWindows
 - `UnityProject/BuildCLI/batches/`（批量任务 JSON：有序动作队列 + 绑定预设，随仓库提交）
 - `UnityProject/BuildCLI/build_gui.bat` / `build_gui.sh` / `requirements.txt` / `README.md`
 - `Assets/TEngine/Editor/ReleaseTools/CLIBridge.cs`（新增，Unity 侧唯一入口）
+
+## 安装包输出目录平台化
+
+### 背景
+
+Inno Setup 的产物目录此前写死在 `Releases/Windows/setup`：iss 模板里是相对路径 `OutputDir=setup`，`InnoSetupBuilder.InstallerOutputDir` 也是常量。多平台/多配置出包时所有安装包都堆在同一个 Windows 目录里，既没法把产物导到工程外的发布盘，也没法按平台分目录归档。本次把「安装包输出根目录 + 是否按平台分子目录」提升为可配置项，默认改为平台化的 `Releases/Installer/<平台>`。
+
+### 改动摘要
+
+- `BuildConfig` 新增 `DefaultInstallerOutputRoot = "./Releases/Installer/"`、`InstallerOutputRoot`、`InstallerPlatformSubfolder`（默认 `true`），`CreateDefault()` 带默认值；`BuildPipelineSetting` 同步两个持久化字段并纳入 `ApplyDefaults`。
+- `ReleaseTools` 新增 `GetResolvedInstallerOutputRoot` / `GetInstallerPlatformOutputRoot` / `GetInstallerPlatformFolderName`：根目录留空回退历史 `Releases/Windows/setup`；非空时支持工程根相对路径与绝对路径，平台子目录名取 `Windows` / `Linux`（其余平台回落 `BuildTarget` 名）。
+- `InnoSetupBuilder` 保留 `InstallerOutputDir` 作为历史默认，新增 `ResolveInstallerOutputDir(config)`；`BuildInstaller` 增加 `buildConfig` 参数，构建前先 `SyncIssOutputDir` 把 `OutputDir=` 改写成解析后的绝对路径（等于历史默认时仍写回 `setup`，模板缺该行时自动补在 `[Setup]` 段后），再创建目录并输出。
+- 打包窗口「安装包配置」tab 新增 BoxGroup「安装包输出目录」：**输出根目录**（浏览 / 默认值 / 打开三个 InlineButton）、**按平台分子目录**开关（根目录留空时自动隐藏）；「安装包输出」预览与构建日志都改用解析结果。
+- 「从模板重新生成」在覆盖生成脚本后立即同步一次 `OutputDir`，避免面板预览与实际构建不一致。
+- `CLIBridge` 请求 DTO 新增 `installerOutputRoot` / `installerPlatformSubfolder`，安装包动作按请求组装临时 `BuildConfig`，`installerOutputPath` 回传解析后的目录。
+
+### 使用方式
+
+「打包工具窗口 → 安装包配置 → 安装包输出目录」：
+
+- **输出根目录**：默认 `./Releases/Installer/`（相对工程根），也可填 `D:/BuildOut/Setup` 这类绝对路径；清空则完全回到旧行为 `Releases/Windows/setup`。
+- **按平台分子目录**：开启时最终目录为 `<根目录>/Windows`、`<根目录>/Linux`；关闭时直接落在根目录。
+
+解析结果对照：
+
+| 输出根目录 | 分子目录 | 结果 |
+| --- | --- | --- |
+| 默认 `./Releases/Installer/` | 开 | `<工程根>/Releases/Installer/Windows` |
+| 留空 | — | `<工程根>/Releases/Windows/setup`（历史行为） |
+| `D:/BuildOut/Setup` | 关 | `D:/BuildOut/Setup` |
+| `D:/BuildOut/Setup` | 开（Linux 平台） | `D:/BuildOut/Setup/Linux` |
+
+### 注意事项
+
+- 兼容性优先：老工程 `BuildPipelineSetting.asset` 没有新字段时按 C# 初始化器取默认值，即**新行为默认开启**；要保留旧目录，把输出根目录清空即可。
+- 只影响 Inno Setup 产物。Linux `debkit` 仍写 `Releases/Linux/output`，未纳入本次重定向。
+- `SyncIssOutputDir` 只改 `OutputDir=` 的值部分并保留原行尾，不会把模板的 CRLF 改成 LF。
+- 目录支持绝对路径，但产物落在工程外时不受 `Releases/` 的忽略规则保护，注意别误提交。
+
+### 关键文件
+
+- `Assets/TEngine/Editor/ReleaseTools/BuildConfig.cs`（默认常量 + 2 字段 + `CreateDefault`）
+- `Assets/TEngine/Editor/ReleaseTools/ReleaseTools.cs`（3 个解析方法）
+- `Assets/TEngine/Editor/ReleaseTools/InnoSetupBuilder.cs`（`ResolveInstallerOutputDir` / `SyncIssOutputDir` / `BuildInstaller` 新参数）
+- `Assets/TEngine/Editor/ReleaseTools/BuildPipelineWindow.cs`（输出目录 BoxGroup + 预览 + 重新生成后同步）
+- `Assets/TEngine/Editor/ReleaseTools/BuildPipelineSetting.cs`（持久化）
+- `Assets/TEngine/Editor/ReleaseTools/CLIBridge.cs`（DTO + 安装包动作）
+
+### 相关记录
+
+- Issue [#6](https://github.com/RSJWY/TEngine/issues/6) 优化计划第 1 项「安装包输出目录平台化」。
+
+## BuildCLI 与打包窗口增量对齐
+
+### 背景
+
+打包窗口新增单包修复发布、Linux 安装包和安装包输出目录配置后，外置 `BuildCLI` 需要继续复用同一套 `CLIBridge` 协议，避免 GUI 与 Unity 窗口分别维护不同的构建语义。
+
+### 改动摘要
+
+- BuildCLI「快速构建」页新增「修复包（单包快速发布）」：选择资源包和修复版本后，只构建该包并按当前发布整理配置输出；自动关闭热更 DLL、Player 和最小包步骤，不改其它资源包版本号。
+- GUI 与 `--no-gui` CLI 都支持 `buildLinuxInstaller`，可通过 `--debkit-conf` 和 `--debkit-distro` 选择 Linux `conf` 与 WSL 发行版；项目 release CLI 的动作校验同步放行该动作。
+- BuildCLI 安装包配置新增 `installerOutputRoot` 与 `installerPlatformSubfolder`，从 `BuildPipelineSetting.asset` 读取并下发给 `CLIBridge`。
+- BuildCLI 内部的 `installerIssScript` 在生成请求时转换为协议字段 `issScript`，保证选择的 `setup.<配置名>.iss` 不会静默回退到默认配置。
+- 切换到 `PerPackage` 版本模式时，统一版本号会初始化所有包的版本输入，行为与打包窗口一致。
+
+### 使用方式
+
+GUI 中可在「快速构建 → 修复包（单包快速发布）」执行修复包。无界面模式可直接构建指定资源包：
+
+```powershell
+python -m tengine_build --no-gui run --action buildAb \
+  --package DefaultPackage --version 2026-12-20-720
+```
+
+Windows / Linux 安装包动作：
+
+```powershell
+python -m tengine_build --no-gui run --action buildInstaller --iss-script customer-a
+python -m tengine_build --no-gui run --action buildLinuxInstaller \
+  --debkit-conf example.conf --debkit-distro ai-dev
+```
+
+### 注意事项
+
+- 修复包仍通过 `buildAb + packageName + PerPackage` 下发给 `CLIBridge`，没有新增 Unity 侧平行构建入口。
+- BuildCLI 的 Python 配置只读导入 Unity 资产，预设和会话文件不会回写 `BuildPipelineSetting.asset`。
+- batchmode 执行前仍需关闭占用工程的 Unity Editor；Player 构建不使用 `-nographics`。
+
+### 关键文件
+
+- `UnityProject/BuildCLI/tengine_build/app.py`
+- `UnityProject/BuildCLI/tengine_build/cli.py`
+- `UnityProject/BuildCLI/tengine_build/config_store.py`
+- `UnityProject/BuildCLI/tengine_build/dto.py`
+- `UnityProject/BuildCLI/tengine_build/unity_runner.py`
+- `UnityProject/.codex/scripts/workflow_lib/release.py`
+- `Assets/TEngine/Editor/ReleaseTools/CLIBridge.cs`

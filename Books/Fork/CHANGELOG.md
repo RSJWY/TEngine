@@ -2,6 +2,53 @@
 
 本文件按时间记录 fork 中的重要定制改动。专题设计和使用说明见同目录下对应文档。
 
+## 2026-12-22
+
+- 打包窗口「构建 AssetBundle + Player + 安装包」不再强制 Player 输出为默认路径：按配置的 Player 输出路径解析 exe 并校验构建目录，同时改写生成 iss 的 `[Files] Source` 指向实际目录（默认路径仍写 `build\*`）；构建目标不是 Windows 时回退默认 Windows Player 路径。前置构建/平台拦截信息同时输出到 Console。
+
+## 2026-12-20
+
+- BuildCLI 对齐打包窗口新增能力：增加单包修复发布、Linux debkit 安装包动作、安装包输出目录配置、iss 配置字段映射和 PerPackage 版本初始化；同步更新 release CLI 动作校验。详见 [resource-build.md](resource-build.md)。
+
+## 2026-12-06
+
+- UI 层级加入 HUD、Popup、Loading，保留旧层级 ID；补齐容量检查、动态 Widget/特效重排、全屏遮挡豁免及关闭/输入状态一致性，加载页与输入弹窗迁至专用层。源码逻辑回归与构建证据见研究记录，真实 Unity 验证待补。详见 [ui-expansion.md](ui-expansion.md)。
+
+## 2026-12-05
+
+- 修复版本线切换时旧缓存目录残留：`AppVersionLineGuard` 原先委托的 `ClearAllBundleFiles()` 是 YooAsset 包级清理，只作用于当前包自己的沙盒根（即新版本线 `appline-{新版本}/{包名}/`），旧版本线 `appline-{旧版本}/` 整棵目录不属于任何已初始化的包，跨版本升级会逐次累积残留。新增 `IResourceModule.ClearOtherAppVersionLineCaches()`：同步扫描缓存根下所有 `appline-*` 目录，删除与当前版本线（`appline-{当前版本}`，经 `SanitizePathSegment` 同规则清洗后比对）不匹配的整棵目录；多开实例（`instance-{id}`）位于 appline 目录内部，随旧版本线一并清除；单个目录删除失败只记日志，不影响其余目录与启动流程。核心逻辑拆为 `ResourceModule.ClearAppVersionLineDirectories(cacheRoot, currentLine)` 静态方法（可注入任意临时目录验证）。守卫改为调用该函数 + 既有 `ClearPackageVersionRecords()`，不再调用包级 `ClearAllBundleFiles`。详见 [app-version-line.md](app-version-line.md)。
+
+## 2026-11-29
+
+- 资源清单绑定 App 版本线（五层兜底）：清单不再跨 exe 基础包串用。①「安装包版本」从只读的安装包配置页移到打包窗口「高级 / 版本号」并改为可编辑，编辑/开窗/构建三处经 `ApplyAppVersion` 同步到 `UpdateSetting.Version` + `PlayerSettings.bundleVersion`，新增 `UpdateSetting.SetVersion`；②`UpdateSetting.GetRemotePackageSubPath` 拼入版本线，远端地址变为 `.../{项目}/{平台}/{版本}/{包名}/`；③`PackageMetadata` 新增 `appVersionLine`/`buildTime`，`ReleaseTools` 构建时写入 PackageNote，`ProcedureInitResources` 校验不一致即弹窗退出（旧清单无该字段时放行）；④`ResourceModule.BuildIsolatedRoot` 让沙盒根目录变为 `appline-{版本}/{包名}`（与 `instance-{实例}` 叠加）；⑤新增 `AppVersionLineGuard`，启动时 `PlayerPrefs["TEngine.AppVersionLine"]` 与当前版本线不一致即自清理一次沙盒缓存与各包本地版本记录（首次运行只登记不清理），清理后不再走「远端失败回退本地版本」分支；版本记录清理委托给新增的 `IResourceModule.ClearPackageVersionRecords()`，守卫不直接操作 `VersionKey`。详见 [app-version-line.md](app-version-line.md)。
+
+## 2026-11-23
+
+- 安装包输出目录平台化：Inno Setup 产物目录不再写死 `Releases/Windows/setup`，`BuildConfig`/`BuildPipelineSetting` 新增 `InstallerOutputRoot`（默认 `./Releases/Installer/`，支持工程根相对路径与绝对路径，留空回退历史目录）与 `InstallerPlatformSubfolder`（默认开，按 `Windows`/`Linux` 分子目录）；`ReleaseTools` 补 `GetResolvedInstallerOutputRoot`/`GetInstallerPlatformOutputRoot`/`GetInstallerPlatformFolderName`，`InnoSetupBuilder` 新增 `ResolveInstallerOutputDir` 与 `SyncIssOutputDir`（构建前把 `OutputDir=` 改写成解析后的绝对路径并保留原行尾，等于历史默认时仍写 `setup`，模板缺行时自动补在 `[Setup]` 后），`BuildInstaller` 增加 `buildConfig` 参数。打包窗口「安装包配置」新增「安装包输出目录」BoxGroup（根目录 浏览/默认值/打开 + 按平台分子目录开关），预览、构建日志与「从模板重新生成」都走同一解析结果；`CLIBridge` 新增 `installerOutputRoot`/`installerPlatformSubfolder` 两字段并回传解析后的 `installerOutputPath`。Linux debkit 产物目录未纳入本次改动。详见 [resource-build.md](resource-build.md)。
+
+## 2026-10-30
+
+- 安装包多配置档案（Windows 多 iss / Linux 多 conf）：Windows 侧 `setup.iss` 保留为唯一模板、构建过程永不回写，每份配置对应一份编辑脚本 `setup.<配置名>.iss`（默认配置名 `generated`，与历史 `setup.generated.iss` 一致），面板「iss 配置」切换后按落盘脚本回填 6 项 `#define`，构建只回写所选脚本，并新增「从模板创建」；Linux 侧 `Releases/Linux/appConfigs/*.conf` 即变体，写入/回读/预览/WSL 打包全部作用于所选 conf，同样支持「从模板创建」（以 `example.conf` 键集为模板生成，同名先确认覆盖）。BuildCLI 新增 `installerIssScript` / `debkitConfFile` / `debkitDistro` 三字段（随预设与 `_last_session` 保存）与 `buildLinuxInstaller` 动作，CLI 增加 `--iss-script` / `--debkit-conf` / `--debkit-distro`。详见 [resource-build.md](resource-build.md)。
+
+## 2026-10-29
+
+- 新增 Linux `debkit` 一键打 deb 工具（`Releases/Linux/`）：`debkit.sh` 唯一入口 + `lib/`（common/icons/wizard/progress）+ `templates/`（launcher/appctl/desktop/postinst/prerm/postrm）+ `appConfigs/` 配置示例 + README/NOTES。把 Unity Linux Player 目录封装成 `.deb`，装完自带开始菜单项、桌面快捷方式、可开关的开机自启、画质档位与图形接口切换；`.gitattributes` 补 `*.sh` / `*.in` / `*.conf` 的 `eol=lf`，`.gitignore` 忽略 `output/` 与 `work/` 运行产物。
+- Linux 安装包支持 WSL 发行版选择与一键打包：打包窗口「安装包配置」平台选 Linux 后，debkit 面板新增 WSL 发行版下拉（调 `wsl.exe -l -v` 探测，UTF-16LE 解码、缓存 10 分钟，带「刷新列表」）与「构建安装包」按钮——写 `appConfigs/<包名>.conf` 后在选定发行版执行 `debkit.sh`，stdout/stderr 分帧回显到构建日志，结束后校验并报出 `output/<包名>_<版本>_<架构>.deb` 路径与体积；「快速构建」的 Linux 安装包阶段改走同一执行链路。打包命令同时给出 Windows 侧（`wsl.exe -d ... -- bash -lc`）与 WSL 内两种形态，并补 WSL↔Windows 路径互转与产物校验；源目录缺失时提示先构建 Linux Player。详见 [resource-build.md](resource-build.md)。
+
+## 2026-10-17
+
+- YooAsset 本地化：`com.tuyoogame.yooasset` 从 openupm registry 依赖转为 `Packages/` 下的本地（embedded）包，锁定原版本 `3.0.6`（tag 即 package.json 记录的 commit `3b4cfb36…`，内容与原 registry 包一致，零行为变化）。新增一键同步脚本 `Packages/sync-yooasset-local.sh` / `.bat`（与前四个本地包脚本同一套约定：不传参自动解析最新稳定 tag，可指定 tag/分支/commit，`SYNC_YOOASSET_REPO` 切镜像，幂等重同步并改写 manifest）。YooAsset 包根为仓库子目录 `Assets/YooAsset`；上游自带 `.meta` 且 `YooAsset` / `YooAsset.Editor` 两个 asmdef GUID 与工程一致，`TEngine.Runtime` / `TEngine.Editor` / `GameLogic` / `RuntimeTools` / `YooAsset.Custom.Editor` 五个按 GUID 引用的程序集不受影响。详见 [local-packages.md](local-packages.md)。
+- InnoSetup 安装包阶段排除 Unity 不可发布目录并增加兜底校验：打包前剔除 Unity 侧不可发布的崩溃/临时产物目录，并对安装包输入做兜底校验，避免把无法运行的目录封进安装包。
+- InnoSetup 安装向导许可协议页默认勾选「我同意」，减少安装步骤。
+
+## 2026-10-16
+
+- 安装包配置支持从 iss 脚本提取回填：打包窗口「安装包配置」InnoSetup 安装包区新增「提取来源 + 从脚本提取」，来源可选模板 `setup.iss` 或实际编译脚本 `setup.generated.iss`；解析脚本 `#define` 值并弹出差异预览，确认后回填应用名称/软件英文名/发布者/安装密码/发布者水印五个配置字段；缺失或重复的键不阻断提取、逐条警告并跳过。该项为 2026-10-30「多配置档案按所选脚本回填」铺路。
+
+## 2026-10-15
+
+- `UpdateSetting` 新增 `Version` 配置并打通安装包版本：改动时同步到 `PlayerSettings.bundleVersion`，Project Settings 的 TEngine/UpdateSettings 页补出该字段；安装包「安装包版本」取消独立覆盖，固定取 `UpdateSetting.Version`，由 `InnoSetupBuilder.ResolveInstallerVersion()` 回写 iss 的 `MyAppVersion`，窗口只保留一行只读显示；`BuildConfig`/`BuildPipelineSetting`/`CLIBridge`/BuildCLI 表单中的 `InstallerVersion` 字段与持久化配置一并移除。
+
 ## 2026-10-11
 
 - 场景枚举协同冲突修复（B：身份派生化）：枚举值不再用「本地计数器 `max+1`」分配（两分支各加一个场景必然撞值），改为由场景 GUID 确定性派生（`SceneEnumIdentity.DeriveValue`，FNV-1a，31 位、避开 0）——不同场景在任何分支/机器算出的值都不同，合并后不会撞值；`SceneEntry.EnumValue` 由序列化字段改为计算属性，配置资产不再存该字段。新增场景撞名时加 GUID 短后缀，窗口「体检」页新增「修复重复枚举名」（按冲突 + 自身 GUID 确定性加 `_<GUID4>`，多分支合并后收敛）；生成前校验保留为哈希碰撞兜底（31 位下约 100 场景碰撞概率 2.3e-6）。删除场景不再需要「枚举值保留占位」。详见 [scene-system.md](scene-system.md)。

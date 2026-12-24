@@ -190,6 +190,7 @@ class MainWindow(QMainWindow):
 
         self.run: BuildRun | None = None
         self.batch_run: BatchRun | None = None
+        self._running_action = ""
         self._dark_mode = False
         self._tray = None
         self._build_ui()
@@ -310,6 +311,7 @@ class MainWindow(QMainWindow):
         add_button("GenerateAll（首包）", lambda: self._start_action("generateAll"))
         add_button("切换目标平台", lambda: self._start_action("switchPlatform"))
         add_button("构建安装包", lambda: self._start_action("buildInstaller"))
+        add_button("构建 Linux 安装包", lambda: self._start_action("buildLinuxInstaller"))
         layout.addStretch()
 
         self.cancel_button = QPushButton("取消构建")
@@ -392,6 +394,31 @@ class MainWindow(QMainWindow):
         self.per_package_box = per_pkg_box
         form.addRow(self.per_package_box)
 
+        repair = QGroupBox("修复包（单包快速发布）")
+        repair_form = QFormLayout(repair)
+        self.repair_package_combo = QComboBox()
+        self.repair_package_combo.setEditable(False)
+        self.repair_package_combo.currentIndexChanged.connect(self._on_repair_package_changed)
+        repair_form.addRow("目标包：", self.repair_package_combo)
+        repair_version_row = QHBoxLayout()
+        self.repair_version_edit = QLineEdit()
+        self.repair_version_edit.textChanged.connect(self._on_repair_version_changed)
+        repair_version_row.addWidget(self.repair_version_edit, stretch=1)
+        repair_auto_btn = QPushButton("最近版本")
+        repair_auto_btn.setFixedWidth(72)
+        repair_auto_btn.clicked.connect(self._fill_repair_package_version)
+        repair_version_row.addWidget(repair_auto_btn)
+        repair_form.addRow("修复版本：", repair_version_row)
+        self.repair_preview_label = QLabel("")
+        self.repair_preview_label.setWordWrap(True)
+        self.repair_preview_label.setStyleSheet("color: #aaa;")
+        repair_form.addRow("构建规则：", self.repair_preview_label)
+        repair_button = QPushButton("打修复包（构建并整理）")
+        repair_button.setStyleSheet("background-color: rgba(110, 170, 235, 0.35);")
+        repair_button.clicked.connect(self._start_repair_package)
+        repair_form.addRow(repair_button)
+        layout.addWidget(repair)
+
         out_row = QHBoxLayout()
         self.output_edit = QLineEdit()
         out_row.addWidget(self.output_edit, stretch=1)
@@ -464,21 +491,52 @@ class MainWindow(QMainWindow):
         player_wrap.setLayout(player_out_row)
         player_form.addRow("输出路径：", player_wrap)
         self.player_output_edit.textChanged.connect(lambda v: self._set_state("playerOutputPath", v))
+
+        self.clean_player_output_check = QCheckBox("构建前清空输出目录（避免残留文件混入产物）")
+        self.clean_player_output_check.toggled.connect(lambda v: self._set_state("cleanPlayerOutputDirectory", v))
+        player_form.addRow(self.clean_player_output_check)
         layout.addWidget(player)
 
-        installer = QGroupBox("InnoSetup 安装包（仅 Windows）")
+        installer = QGroupBox("安装包（Windows InnoSetup / Linux debkit）")
         inst_form = QFormLayout(installer)
         self.installer_check = QCheckBox("一键构建后串联编译安装包")
         self.installer_check.toggled.connect(lambda v: self._set_state("buildInstaller", v))
         inst_form.addRow(self.installer_check)
-        self.installer_version_edit = QLineEdit()
-        self.installer_version_edit.setPlaceholderText("安装包版本号（空 = 使用 setup.iss 现值）")
-        self.installer_version_edit.textChanged.connect(lambda v: self._set_state("installerVersion", v))
-        inst_form.addRow("安装包版本：", self.installer_version_edit)
         self.iscc_edit = QLineEdit()
         self.iscc_edit.setPlaceholderText("ISCC.exe 路径（空 = 自动定位注册表/PATH）")
         self.iscc_edit.textChanged.connect(lambda v: self._set_state("isccPath", v))
         inst_form.addRow("ISCC 路径：", self.iscc_edit)
+        self.iss_combo = QComboBox()
+        self.iss_combo.setEditable(True)
+        self.iss_combo.setToolTip("配置名：编辑脚本是 Releases/Windows/setup.<配置名>.iss；setup.iss 只是模板")
+        self.iss_combo.currentTextChanged.connect(lambda v: self._set_state("installerIssScript", v))
+        inst_form.addRow("iss 配置：", self.iss_combo)
+        self.debkit_conf_combo = QComboBox()
+        self.debkit_conf_combo.setEditable(True)
+        self.debkit_conf_combo.setToolTip("Releases/Linux/appConfigs 下的一份 conf = 一个 deb 变体；空 = 按包名")
+        self.debkit_conf_combo.currentTextChanged.connect(lambda v: self._set_state("debkitConfFile", v))
+        inst_form.addRow("Linux 构建配置：", self.debkit_conf_combo)
+        self.debkit_distro_edit = QLineEdit()
+        self.debkit_distro_edit.setPlaceholderText("WSL 发行版（空 = 默认发行版）")
+        self.debkit_distro_edit.textChanged.connect(lambda v: self._set_state("debkitDistro", v))
+        inst_form.addRow("WSL 发行版：", self.debkit_distro_edit)
+        installer_out_row = QHBoxLayout()
+        self.installer_output_edit = QLineEdit()
+        installer_out_row.addWidget(self.installer_output_edit, stretch=1)
+        installer_out_browse = QPushButton("浏览")
+        installer_out_browse.setFixedWidth(56)
+        installer_out_browse.clicked.connect(self._browse_installer_output)
+        installer_out_row.addWidget(installer_out_browse)
+        installer_out_open = QPushButton("打开")
+        installer_out_open.setFixedWidth(56)
+        installer_out_open.clicked.connect(self._open_installer_output)
+        installer_out_row.addWidget(installer_out_open)
+        inst_form.addRow("安装包输出根目录：", installer_out_row)
+        self.installer_output_edit.textChanged.connect(lambda v: self._set_state("installerOutputRoot", v))
+        self.installer_platform_subfolder_check = QCheckBox("按平台分子目录（Windows/Linux）")
+        self.installer_platform_subfolder_check.toggled.connect(
+            lambda v: self._set_state("installerPlatformSubfolder", v))
+        inst_form.addRow(self.installer_platform_subfolder_check)
         layout.addWidget(installer)
 
         timeout_box = QGroupBox("稳定性")
@@ -730,6 +788,9 @@ class MainWindow(QMainWindow):
             return
 
         action = payload.get("action", "build")
+        # 历史请求使用 CLIBridge 协议字段，恢复到 GUI 内部字段名。
+        if "issScript" in payload and "installerIssScript" not in payload:
+            payload["installerIssScript"] = payload["issScript"]
         # 环境字段以当前会话为准（Unity 路径/项目目录可能变化）
         unity_exe = self.state.unityExePath
         project_dir = self.state.projectDir
@@ -757,7 +818,8 @@ class MainWindow(QMainWindow):
             "build": "一键构建", "buildAb": "构建AB", "buildPlayer": "构建Player",
             "publish": "发布整理", "hotfixDll": "热更DLL", "generateAll": "GenerateAll",
             "syncAotManifest": "同步AOT清单", "copyAotDll": "拷贝AOT DLL",
-            "switchPlatform": "切换平台", "buildInstaller": "安装包",
+            "switchPlatform": "切换平台", "buildInstaller": "Windows 安装包",
+            "buildLinuxInstaller": "Linux 安装包", "buildRepairPackage": "修复包",
         }
 
     # ============ 状态绑定 ============
@@ -780,6 +842,12 @@ class MainWindow(QMainWindow):
         idx = self.version_mode_combo.findData(s.packageVersionMode)
         self.version_mode_combo.setCurrentIndex(max(idx, 0))
         self.output_edit.setText(s.outputRoot)
+        self._reload_repair_package_combo(s.repairPackageName)
+        if s.repairPackageVersion:
+            self.repair_version_edit.setText(s.repairPackageVersion)
+        elif not self.repair_version_edit.text().strip():
+            self._fill_repair_package_version()
+        self._refresh_repair_preview()
         self.publish_check.setChecked(s.enablePublishCopy)
         self.publish_edit.setText(s.publishRoot)
         self.clean_publish_check.setChecked(s.cleanPublishPackageDirectory)
@@ -796,9 +864,30 @@ class MainWindow(QMainWindow):
         self.hotfix_check.setChecked(s.buildHotFixDll)
         self.build_player_check.setChecked(s.buildPlayer)
         self.player_output_edit.setText(s.playerOutputPath)
+        self.clean_player_output_check.setChecked(s.cleanPlayerOutputDirectory)
         self.installer_check.setChecked(s.buildInstaller)
-        self.installer_version_edit.setText(s.installerVersion)
         self.iscc_edit.setText(s.isccPath)
+        self.installer_output_edit.setText(s.installerOutputRoot)
+        self.installer_platform_subfolder_check.setChecked(s.installerPlatformSubfolder)
+
+        project_dir = self._current_project_dir()
+        self.iss_combo.blockSignals(True)
+        self.iss_combo.clear()
+        self.iss_combo.addItem("")
+        for name in config_store.list_iss_configs(project_dir):
+            self.iss_combo.addItem(name)
+        self.iss_combo.setCurrentText(s.installerIssScript or "")
+        self.iss_combo.blockSignals(False)
+
+        self.debkit_conf_combo.blockSignals(True)
+        self.debkit_conf_combo.clear()
+        self.debkit_conf_combo.addItem("")
+        for name in config_store.list_debkit_confs(project_dir):
+            self.debkit_conf_combo.addItem(name)
+        self.debkit_conf_combo.setCurrentText(s.debkitConfFile or "")
+        self.debkit_conf_combo.blockSignals(False)
+
+        self.debkit_distro_edit.setText(s.debkitDistro)
         self.timeout_spin.setValue(s.buildTimeoutMinutes)
 
     def _reload_package_name_combo(self, selected: str = "") -> None:
@@ -815,6 +904,57 @@ class MainWindow(QMainWindow):
         combo.setCurrentIndex(index if index >= 0 else 0)
         combo.blockSignals(False)
 
+    def _reload_repair_package_combo(self, selected: str = "") -> None:
+        """刷新修复包目标列表，并给新选中的包填入最近一次构建版本。"""
+        packages = config_store.load_runtime_package_names(self._current_project_dir())
+        combo = self.repair_package_combo
+        combo.blockSignals(True)
+        combo.clear()
+        for name in packages:
+            if name:
+                combo.addItem(name, name)
+        index = combo.findData(selected or "")
+        combo.setCurrentIndex(index if index >= 0 else (0 if combo.count() else -1))
+        combo.blockSignals(False)
+        self._on_repair_package_changed()
+
+    def _on_repair_package_changed(self) -> None:
+        package_name = self.repair_package_combo.currentData() or ""
+        previous = self.state.repairPackageName
+        self.state.repairPackageName = str(package_name)
+        if package_name and (previous != str(package_name) or not self.repair_version_edit.text().strip()):
+            versions = config_store.read_last_package_versions(
+                self.state.buildTarget, self.state.outputRoot, self._current_project_dir())
+            self.repair_version_edit.setText(versions.get(str(package_name), ""))
+        self._refresh_repair_preview()
+        config_store.save_last_session(self.state)
+
+    def _on_repair_version_changed(self, value: str) -> None:
+        self.state.repairPackageVersion = value
+        self._refresh_repair_preview()
+        config_store.save_last_session(self.state)
+
+    def _fill_repair_package_version(self) -> None:
+        package_name = self.repair_package_combo.currentData() or ""
+        versions = config_store.read_last_package_versions(
+            self.state.buildTarget, self.state.outputRoot, self._current_project_dir())
+        self.repair_version_edit.setText(versions.get(str(package_name), ""))
+
+    def _refresh_repair_preview(self) -> None:
+        if not hasattr(self, "repair_preview_label"):
+            return
+        package_name = self.repair_package_combo.currentData() if hasattr(self, "repair_package_combo") else ""
+        version = self.repair_version_edit.text().strip() if hasattr(self, "repair_version_edit") else ""
+        if not package_name or not version:
+            self.repair_preview_label.setText("请选择资源包并填写修复版本。")
+            return
+        build_root = self._resolved_output_root() / unity_locator.platform_dir_name(self.state.buildTarget)
+        build_dir = build_root / str(package_name) / version
+        publish_dir = self._resolved_publish_root() / "<项目名>/<平台>/<版本线>" / version / str(package_name)
+        self.repair_preview_label.setText(
+            f"构建：{build_dir}\n发布：{publish_dir}\n"
+            "仅构建该包，不编译热更 DLL、不构建 Player、不启用最小包。")
+
     # ============ 交互：版本号 ============
 
     def _on_version_mode_changed(self) -> None:
@@ -825,6 +965,13 @@ class MainWindow(QMainWindow):
         self.per_package_box.setVisible(not is_unified)
         if not is_unified and self.per_package_table.rowCount() == 0:
             self._refresh_package_versions()
+        if not is_unified and self.state.packageVersion.strip():
+            # 与 Unity 打包工具一致：切到独立模式时，以当前统一版本初始化所有包，
+            # 避免继续沿用旧的独立版本号。
+            for row in range(self.per_package_table.rowCount()):
+                item = self.per_package_table.item(row, 1)
+                if item is not None:
+                    item.setText(self.state.packageVersion)
 
     def _auto_version(self) -> None:
         self.version_edit.setText(config_store.default_package_version())
@@ -882,6 +1029,11 @@ class MainWindow(QMainWindow):
         path = Path(root)
         return path if path.is_absolute() else self._current_project_dir() / str(path).lstrip("./")
 
+    def _resolved_installer_output_root(self) -> Path:
+        root = self.state.installerOutputRoot or config_store.DEFAULT_INSTALLER_OUTPUT_ROOT
+        path = Path(root)
+        return path if path.is_absolute() else self._current_project_dir() / str(path).lstrip("./")
+
     def _browse_project_dir(self) -> None:
         current = self.project_dir_edit.text().strip() or str(unity_locator.PROJECT_DIR)
         path = QFileDialog.getExistingDirectory(self, "选择 Unity 工程目录（含 Assets/ProjectSettings）", current)
@@ -915,6 +1067,7 @@ class MainWindow(QMainWindow):
         # 项目变了，资源包清单也可能变了
         if is_valid:
             self._reload_package_name_combo(self.state.packageName)
+            self._reload_repair_package_combo(self.state.repairPackageName)
 
     def _browse_unity(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "选择 Unity.exe", "", "Unity (Unity.exe)")
@@ -943,6 +1096,15 @@ class MainWindow(QMainWindow):
         path = QFileDialog.getExistingDirectory(self, "选择发布根目录", str(self._resolved_publish_root()))
         if path:
             self.publish_edit.setText(path)
+
+    def _browse_installer_output(self) -> None:
+        path = QFileDialog.getExistingDirectory(
+            self, "选择安装包输出根目录", str(self._resolved_installer_output_root()))
+        if path:
+            self.installer_output_edit.setText(path)
+
+    def _open_installer_output(self) -> None:
+        unity_locator.open_in_file_manager(self._resolved_installer_output_root())
 
     def _browse_player_output(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Player 输出路径", self.state.playerOutputPath)
@@ -1183,7 +1345,8 @@ class MainWindow(QMainWindow):
             "build": "一键构建 (AB + Player)", "buildAb": "构建 AssetBundle", "buildPlayer": "构建 Player",
             "publish": "发布整理", "hotfixDll": "编译并拷贝热更DLL", "generateAll": "GenerateAll",
             "syncAotManifest": "同步 AOT 元数据清单", "copyAotDll": "拷贝 AOT 元数据 DLL",
-            "switchPlatform": "切换目标平台", "buildInstaller": "构建安装包",
+            "switchPlatform": "切换目标平台", "buildInstaller": "构建 Windows 安装包",
+            "buildLinuxInstaller": "构建 Linux 安装包",
         }
         if action in ("build", "buildAb", "publish") and self.state.packageVersionMode == "Unified" and not self.state.packageVersion:
             self.state.packageVersion = config_store.default_package_version()
@@ -1192,7 +1355,56 @@ class MainWindow(QMainWindow):
 
         self.log_view.clear()
         self._append_log(f"[BuildCLI] ====== {action_names.get(action, action)} ======")
+        self._running_action = action
         self.run = BuildRun(self.state, Path(unity_exe))
+        self.run.on_log(self._append_log)
+        self.run.on_done(self._on_build_done)
+        self._set_building_ui(True)
+        if self.run.start():
+            self.pump_timer.start()
+        else:
+            self._set_building_ui(False)
+
+    def _start_repair_package(self) -> None:
+        """按打包工具窗口语义构建单包修复包，并整理到对应发布目录。"""
+        if (self.run is not None and self.run.result is None) or \
+                (self.batch_run is not None and self.batch_run.result is None):
+            QMessageBox.information(self, "构建中", "已有构建正在进行，请先取消或等待完成。")
+            return
+
+        package_name = str(self.repair_package_combo.currentData() or "")
+        repair_version = self.repair_version_edit.text().strip()
+        if not package_name or not repair_version:
+            QMessageBox.warning(self, "修复包参数不完整", "请选择目标包并填写修复版本。")
+            return
+
+        unity_exe = self.unity_exe_edit.text().strip()
+        project_dir = self.project_dir_edit.text().strip()
+        if not unity_exe or not Path(unity_exe).is_file():
+            QMessageBox.warning(self, "缺少 Unity 路径", "请先设置有效的 Unity.exe 路径。")
+            return
+        if not project_dir or not (Path(project_dir) / "Assets").is_dir():
+            QMessageBox.warning(self, "项目目录无效", "请设置有效的 Unity 工程目录（含 Assets/ProjectSettings）。")
+            return
+
+        repair_state = config_store.clone_state(self.state)
+        repair_state.projectDir = project_dir
+        repair_state.unityExePath = unity_exe
+        repair_state.action = "buildAb"
+        repair_state.packageName = package_name
+        repair_state.packageVersion = repair_version
+        repair_state.packageVersionMode = "PerPackage"
+        repair_state.packageVersions = [PackageVersionEntry(package_name, repair_version)]
+        repair_state.buildHotFixDll = False
+        repair_state.buildPlayer = False
+        repair_state.minimalPackage = False
+        self._running_action = "buildRepairPackage"
+        self.log_view.clear()
+        self._append_log("[BuildCLI] ====== 打修复包（单包快速发布） ======")
+        self._append_log(f"[BuildCLI] 资源包：{package_name} | 修复版本：{repair_version}")
+        if not repair_state.enablePublishCopy:
+            self._append_log("[BuildCLI] 提示：未启用发布整理，本次只构建单包。")
+        self.run = BuildRun(repair_state, Path(unity_exe), actions=["buildAb"])
         self.run.on_log(self._append_log)
         self.run.on_done(self._on_build_done)
         self._set_building_ui(True)
@@ -1229,7 +1441,8 @@ class MainWindow(QMainWindow):
             import time as _time
 
             duration = f"耗时 {round(_time.time() - self.run._started_at, 1)}s"
-        action_name = self._action_names().get(self.state.action, self.state.action)
+        running_action = self._running_action or self.state.action
+        action_name = self._action_names().get(running_action, running_action)
         if result == "success":
             size_detail = self._summarize_build_output()
             self.status_label.setText("构建成功")
@@ -1291,7 +1504,8 @@ class MainWindow(QMainWindow):
             if self.batch_run is not None and self.batch_run.result is None:
                 self._set_result_banner("running", f"批量任务 {self.batch_run.total_steps} 步")
             elif self.run is not None and self.run.result is None:
-                self._set_result_banner("running", self._action_names().get(self.state.action, self.state.action))
+                running_action = self._running_action or self.state.action
+                self._set_result_banner("running", self._action_names().get(running_action, running_action))
         for bar_btn in self.findChildren(QPushButton):
             if bar_btn is not self.cancel_button:
                 bar_btn.setEnabled(not building)

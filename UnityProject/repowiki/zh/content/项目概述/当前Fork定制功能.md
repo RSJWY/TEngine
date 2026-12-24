@@ -17,7 +17,7 @@
 | 清单加密 | 按包开关 `ManifestEncrypted`（ChaCha20），密钥与 Bundle 用密钥相互独立；密钥以代码常量存储于 `KeyStore`（`TEngine.CryptoKeys` 程序集），不再随 Resources 打入运行时包 |
 | 轻量配置 | 使用 `GameModule.Config` 加载 TOML/JSON，支持 `persistentDataPath/Configs` 覆盖 `StreamingAssets/Configs`；项目默认不使用 Luban |
 | 模块访问 | 热更业务通过 `GameModule.XXX` 访问模块 |
-| 构建工具 | 使用 `Build/打包工具窗口`，运行时包配置与构建配置共用 `UpdateSetting.RuntimePackages`；外置命令行/GUI 构建走 `UnityProject/BuildCLI/`（Python，复用同一套 `ReleaseTools` 链路，支持批量任务多步骤队列 + 分段合并省冷启动，见 [Fork构建与调试工具](../编辑器工具/Fork构建与调试工具.md)） |
+| 构建工具 | 使用 `Build/打包工具窗口`，运行时包配置与构建配置共用 `UpdateSetting.RuntimePackages`；外置命令行/GUI 构建走 `UnityProject/BuildCLI/`（Python，复用同一套 `ReleaseTools` 链路，支持批量任务多步骤队列、分段合并省冷启动和修复包单包快速发布，见 [Fork构建与调试工具](../编辑器工具/Fork构建与调试工具.md)）；安装包支持 Windows Inno Setup（多 iss 档案，产物目录可配、默认平台化到 `Releases/Installer/<平台>`）与 Linux debkit 经 WSL 打 deb（多 conf 档案） |
 
 ## 资源与热更新
 
@@ -63,13 +63,20 @@ GameModule.Resource.UnloadAsset(raw);
 - 打包窗口「高级」页「在构建输出目录生成 Catalog」开启后，构建完成时在 AB 输出目录额外生成 `BuiltinCatalog.bytes/json`，整目录复制即可用于 `OfflinePlayMode` 离线加载。
 - 修改任何加密密钥后必须烘焙到代码并重新构建资源，旧加密包与缓存不能混用。
 
+### 安装包版本与清单版本线
+
+- 安装包版本（`UpdateSetting.Version`，同时是 ProjectSettings 的 Version）统一在打包窗口「高级 / 版本号」编辑，是构建工具里的唯一写入口；编辑字段、打开窗口、每次构建三处共用 `ApplyAppVersion` 同步到 `UpdateSetting.Version` + `PlayerSettings.bundleVersion`。版本号语义为完整版本号（如 `1.2.5`），不使用范围表达式。
+- 该版本号同时是「App 版本线」，资源清单绑定到产出它的那一版 exe 基础包，五层兜底：① 构建单一入口 → ② 远端 URL 拼版本线（`.../{项目}/{平台}/{版本}/{包名}/`）→ ③ `PackageNote.appVersionLine` 校验（不匹配直接拒绝，旧清单无该字段时放行）→ ④ 沙盒根目录 `appline-{版本}/{包名}` → ⑤ 启动守卫 `AppVersionLineGuard` 在 `PlayerPrefs["TEngine.AppVersionLine"]` 不一致时自清理一次沙盒缓存与本地版本记录（首次运行只登记不清理），清理后不再走「远端失败回退本地版本」分支。
+- 版本记录的清理归 `IResourceModule.ClearPackageVersionRecords()` 所有，守卫不直接操作 `VersionKey`，外部不会再有第二处直接删版本记录的地方。
+- 详见 [Books/Fork/app-version-line.md](../../../../../Books/Fork/app-version-line.md)。
+
 ### 桌面多开缓存隔离
 
 桌面平台多进程同时运行时，通过命令行参数 `--yoo-instance <id>` 为每个进程隔离 YooAsset 缓存：`ResourceModule.InstanceId` 非空时，沙盒下载缓存与内置解包目录落到 `{DefaultCacheRoot}/instance-{id}/{PackageName}/`。不传参时目录结构与默认行为完全一致。仅在 `UNITY_STANDALONE || UNITY_EDITOR` 下生效，无跨进程文件锁，相同实例标识仍会冲突。
 
 ### HybridCLR 与 Obfuz
 
-- 包已本地化：`com.code-philosophy.hybridclr` / `com.code-philosophy.obfuz` / `com.code-philosophy.obfuz4hybridclr` 从 Git URL 转为 `Packages/` 下的本地（embedded）包，配套一键同步脚本 `sync-hybridclr-local.sh` / `sync-obfuz-local.sh` / `sync-obfuz4hybridclr-local.sh`；同类本地化的还有 `com.cysharp.unitask`（`sync-unitask-local.sh`），详见 [本地化第三方包](../../../../../Books/Fork/local-packages.md)。
+- 包已本地化：`com.code-philosophy.hybridclr` / `com.code-philosophy.obfuz` / `com.code-philosophy.obfuz4hybridclr` 从 Git URL 转为 `Packages/` 下的本地（embedded）包，配套一键同步脚本 `sync-hybridclr-local.sh` / `sync-obfuz-local.sh` / `sync-obfuz4hybridclr-local.sh`；同类本地化的还有 `com.cysharp.unitask`（`sync-unitask-local.sh`）与 `com.tuyoogame.yooasset`（原 openupm registry 依赖，`sync-yooasset-local.sh`，锁 `3.0.6`，上游自带 `.meta` 保证工程侧按 GUID 的 asmdef 引用不受影响），详见 [本地化第三方包](../../../../../Books/Fork/local-packages.md)。
 - 构建前同步 `AOTMetadataManifest`，缺少补充元数据程序集时中断构建。
 - 静态 Obfuz 密钥在 `AfterAssembliesLoaded` 初始化，动态密钥在 `Assembly.Load` 前初始化。
 - 多态热更 DLL 的构建顺序为：编译 -> 混淆 -> `GeneratePolymorphicDll` -> 拷贝 `.dll.bytes`。
@@ -95,6 +102,7 @@ GameModule.Resource.UnloadAsset(raw);
 - `ClientSaveDataMgr`：支持 PlayerPrefs/BinaryFile（Nino 二进制）、版本升级、坏档备份和异步保存。旧版 JSON 存档首次加载自动迁移到 Nino 二进制。
 - `DataCenterSys`：管理当前玩家会话数据，不应由持久化存档对象替代。
 - UGUI 扩展：`UIButton`、`UIImage`、`UIText`、`RichTextItem` 及常用布局、拖拽和效果组件。
+- UI 八层：Bottom/HUD/UI/Top/Popup/Tips/Loading/System，保留旧 ID，增加容量约束、动态 Widget/特效重排和显隐一致性，见 [UI层级与排序](../UI系统/UI层级与排序.md)。
 - 第三方 UI 效果插件：已集成 `com.coffee.ui-effect`（材质级 8 大类视觉效果）和 `com.coffee.softmask-for-ugui`（RenderTexture 软遮罩），详见 [第三方UI效果插件](../UI系统/第三方UI效果插件.md) 和 [Books/Fork/third-party-plugins.md](../../../../../Books/Fork/third-party-plugins.md)。
 - `Utility.Unity`：补充组件、子节点、Layer、EventTrigger、射线、材质和分辨率等工具。
 - `Utility.Json.FromJsonOverwrite`：支持覆盖已有对象。
@@ -114,7 +122,7 @@ GameModule.Resource.UnloadAsset(raw);
 
 ```text
 编译热更 DLL -> 构建资源包 -> 发布整理 -> 最小包处理
--> 构建 Player -> 编译 Inno Setup 安装包
+-> 构建 Player -> 编译安装包（Windows: Inno Setup / Linux: debkit 经 WSL 打 deb）
 ```
 
 主要产物目录：
@@ -122,8 +130,8 @@ GameModule.Resource.UnloadAsset(raw);
 ```text
 Releases/
 ├── Bundles/
-├── Windows/{setup.iss, setup.generated.iss, build/, setup/}
-├── Linux/build/
+├── Windows/{setup.iss, setup.<配置名>.iss, build/, setup/}
+├── Linux/{build/, debkit.sh, appConfigs/, output/}
 ├── Android/build/
 ├── IOS/build/
 ├── MacOS/build/
@@ -132,6 +140,8 @@ Releases/
 ```
 
 所有平台 Player 产物统一归到 `Releases/{平台}/build/`。Player 输出路径使用项目根相对路径（`./` 前缀），由构建链路在使用处转为绝对路径；旧的 `Output/Player/` 路径会自动迁移。AssetBundle 或 Player 构建失败时，安装包阶段必须停止，不能复用旧产物。
+
+安装包采用「文件即变体、模板只读」的多配置档案约定：Windows 以 `setup.iss` 为唯一模板，每份配置对应编辑脚本 `setup.<配置名>.iss`（默认配置名 `generated`），面板「iss 配置」切换后按落盘脚本回填 6 项 `#define`，构建只回写所选脚本；Linux 以 `appConfigs/<配置名>.conf` 为变体，选中即打包该 conf（`debkit.sh -c`），debkit 面板支持 WSL 发行版选择与一键打包，产物为 `Releases/Linux/output/<包名>_<版本>_<架构>.deb`。两平台均可「从模板创建」新变体，BuildCLI 对应 `buildInstaller` / `buildLinuxInstaller` 动作与 `--iss-script` / `--debkit-conf` / `--debkit-distro` 参数。详见 [Fork构建与调试工具](../编辑器工具/Fork构建与调试工具.md) 与 [资源构建与发布](../../../../../Books/Fork/resource-build.md)。
 
 场景枚举使用 `TEngine/场景枚举配置` 打开 Odin 配置窗口维护（配置资产在 `Assets/Editor/SceneTools/SceneEnumGenerator/` 下，Editor-only），通过 GUID 跟踪场景并生成 `SceneType.g.cs`、`SceneConstName.g.cs` 和 `SceneTypeMapping.g.cs`。
 

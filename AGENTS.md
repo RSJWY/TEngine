@@ -2,7 +2,9 @@
 
 使用中文交流、记录决策和交付结果。以当前源码、测试和实际工具结果为依据，不把旧文档当作 API 保证。
 
-> 本仓库 fork 自上游 [ALEXTANGXIAO/TEngine](https://github.com/ALEXTANGXIAO/TEngine)，上游地址 [Alex-Rachel/TEngine](https://github.com/Alex-Rachel/TEngine)。在仓库根工作即为对**框架本身**做改动；在 `UnityProject/` 下工作是为**本项目业务**编写代码。框架级改动（TEngine.Runtime、TEngine.Editor、内置模块实现）除非用户明确声明"改框架"，否则一律视为业务侧消费框架，不主动修改框架源码。
+> **仓库身份：**当前仓库是基于上游 [ALEXTANGXIAO/TEngine](https://github.com/ALEXTANGXIAO/TEngine)（上游现地址 [Alex-Rachel/TEngine](https://github.com/Alex-Rachel/TEngine)）维护的 **TEngine Fork 开发仓库**，不是单纯的游戏业务仓库。`UnityProject/` 是嵌在此仓库中的、供 Unity 打开和运行的**实际项目工程**。因此，“当前仓库”指 Fork 开发仓库，“Unity 项目/工程”指 `UnityProject/`。
+>
+> **按路径确定改动对象：**在仓库根目录及 `UnityProject/` 之外工作，默认维护 Fork 框架、其工具或文档；在 `UnityProject/` 内工作，默认维护实际项目的业务、资源和项目配置。即使实际项目依赖 TEngine，也不得因此默认修改框架源码。只有用户明确要求改框架时，才修改 `TEngine.Runtime`、`TEngine.Editor` 或内置模块实现；若需求确实跨越两层，先分别确认改动目标和影响范围。
 
 
 ## 工作方式
