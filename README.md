@@ -7,13 +7,21 @@
 **Unity 框架解决方案**
 
 [![Unity Version](https://img.shields.io/badge/Unity-2021.3.20%2B-blue.svg?style=flat-square)](https://unity3d.com/)
-[![License](https://img.shields.io/github/license/ALEXTANGXIAO/TEngine?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/License-MITNC--1.0-orange.svg?style=flat-square)](LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/ALEXTANGXIAO/TEngine?style=flat-square)](https://github.com/ALEXTANGXIAO/TEngine)
 [![Issues](https://img.shields.io/github/issues/ALEXTANGXIAO/TEngine?style=flat-square)](https://github.com/ALEXTANGXIAO/TEngine/issues)
 [![Top Language](https://img.shields.io/github/languages/top/ALEXTANGXIAO/TEngine?style=flat-square)](https://github.com/ALEXTANGXIAO/TEngine)
 [![DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/Alex-Rachel/TEngine)
 
 </div>
+
+---
+
+## 📄 开源协议
+
+> 本仓库自 2026-12 起采用 **[MIT + NO CLAUDE License (MITNC-1.0)](https://github.com/the-shop/mitnc)**，完整文本见 [LICENSE](LICENSE)：在 MIT 式授权（使用、复制、修改、分发、商用均可）的基础上，**剥夺 Anthropic, PBC 及其关联方——包括 Claude 系列模型、爬虫、抓取器与训练/评估管线——对本仓库的一切使用权利**（含训练、微调、评估、蒸馏、数据挖掘）。
+>
+> 本仓库 fork 自上游 [TEngine](https://github.com/Alex-Rachel/TEngine)。上游代码的 **MIT License**（Copyright (c) 2022 ALEXTANG）声明按协议要求原样保留于 [LICENSE](LICENSE) 末尾，继续适用于上游代码。
 
 ---
 
