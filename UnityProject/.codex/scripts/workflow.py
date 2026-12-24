@@ -9,7 +9,7 @@ from workflow_lib import (
     asset_audit, checks, code_audit, codegen, config_audit, docs_audit, domains, preflight, regression, release,
 )
 from workflow_lib.core import (
-    Context, Run, WorkflowError, approve, blocked, clean_runs, project_lock, read_json, render_report,
+    Context, Run, WorkflowError, approve, blocked, clean_runs, project_lock, read_json, redact, render_report,
 )
 from workflow_lib.unity import Unity
 
@@ -290,7 +290,7 @@ def main(argv=None):
         run.data["steps"].append({"name": "unexpected-error", "status": "failed", "message": f"{type(exc).__name__}: {exc}", "required": True})
     code = run.finish()
     print(f"{run.data['status']}: {run.path / 'report.md'}")
-    for step in run.data["steps"]:
+    for step in redact(run.data)["steps"]:
         print(f"  {step['name']}: {step['status']}")
         if step.get("message"):
             print("    " + step["message"])

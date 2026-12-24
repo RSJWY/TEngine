@@ -150,7 +150,7 @@ def validate_test_result(value, expected_names):
         raise WorkflowError("Tests have not reached a completed state.")
     summary = value.get("summary", {})
     fields = ("total", "passed", "failed", "skipped", "inconclusive")
-    if any(not isinstance(summary.get(key), int) or summary[key] < 0 for key in fields):
+    if any(type(summary.get(key)) is not int or summary[key] < 0 for key in fields):
         raise WorkflowError("Invalid test summary.")
     if summary["total"] == 0 or summary["passed"] == 0:
         raise WorkflowError("Zero executed/passed tests, or all tests skipped.")
