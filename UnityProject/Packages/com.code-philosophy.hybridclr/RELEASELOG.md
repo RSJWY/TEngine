@@ -1,5 +1,72 @@
 # ReleaseLog
 
+## 9.2.1
+
+Release Data: 2026-12-11.
+
+### Runtime
+
+- fix(6000.3.x): resolve parameter metadata from the method definition
+
+## 9.2.0
+
+Release Data: 2026-12-10.
+
+### Runtime
+
+- fix: correct token assignment for generic array methods to ensure accurate reflection metadata
+- fix: GetReflectionTypeFromName support resolve type from netstandard
+- fix: fix unordered floating-point comparisons and branch generation
+- fix: support wrapped delegate runtime methods
+- feat: gate interpreter profiling on the project setting
+
+### Editor
+
+- fix: use shared IL2CPP toolchain on macOS Unity 6000.3
+- feat: add interpreter profiler setting
+- style: standardize C# formatting and editorconfig
+
+## 9.1.0
+
+Release Data: 2026-11-10.
+
+### Runtime
+
+- feat: support exported type
+- fix: fix sub.ovf.i4 overflow check and conv.ovf float trunc bounds
+- fix: initialize method table before pre-jitting a class
+- fix: validate DLL parser bounds before reading image data
+- fix: prevent out-of-bounds argument reads in closed static delegates
+- fix: preserve encoded width when decoding compressed signed integers
+- fix: keep interpreter exception flow objects visible to GC
+- fix: correct overflow checks for checked floating-point conversions
+- perf: reuse the argument buffer across multicast delegate listeners
+- perf: skip debug-only IL offset tracking in release builds
+
+### Editor
+
+- chore: add ai skills
+- fix(MonoHook): Fix hook failures and incorrect address jumps on arm64 when target and replacement/proxy exceed ±128MB distance (#71)
+
+## 9.0.3
+
+Release Data: 2026-10-13.
+
+### Editor
+
+- fix: fix compile error on Unity 6000.3.x + macOS editor
+
+## 9.0.2
+
+Release Data: 2026-10-12.
+
+### Editor
+
+- fix: generate an empty method bridge and reverse PInvoke wrapper before generating aot dlls because some build targets will link the generated AOT dll
+- fix: fix compile error of PatchScriptingAssembliesJsonHook.cs on WebGL or WeixinMiniGame
+- fix: fix compile errors of AddLil2cppSourceCodeToXcodeproj2022OrNewer.cs and AddLil2cppSourceCodeToXcodeproj2023OrNewer.cs on iOS-like build target
+- fix: remove UTF-8 BOM from C# source files
+
 ## 9.0.1
 
 Release Data: 2026-10-09.

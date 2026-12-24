@@ -99,8 +99,8 @@ namespace YooAsset
                 // 注意：不主动调用 _downloadFileOp.UpdateOperation()
                 // 说明：下载任务由 DownloadSchedulerOperation 统一驱动，此处仅读取状态。
                 // 说明：同步等待由 WaitForCompletion() 内部的 ExecuteBatch() 保证。
-                Progress = _downloadFileOp.Progress;
                 Report = _downloadFileOp.LatestReport;
+                Progress = _downloadFileOp.Progress;
                 if (_downloadFileOp.IsDone == false)
                     return;
 

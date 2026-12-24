@@ -148,6 +148,11 @@ class CodeAuditTests(unittest.TestCase):
             with self.assertRaises(WorkflowError):
                 code_audit.audit(ctx, strict=True)
 
+    def test_unity_hidden_directories_are_excluded(self):
+        self.assertTrue(code_audit._is_excluded_path("Packages/com.tuyoogame.yooasset/Samples~/Tests/Runtime/YooAsset.Tests.asmdef"))
+        self.assertTrue(code_audit._is_excluded_path("Assets/GameScripts/Hidden~/Demo.cs"))
+        self.assertFalse(code_audit._is_excluded_path("Assets/GameScripts/Demo.cs"))
+
     def test_ignore_comments_suppress_targeted_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
             ctx = _make_project(tmp)

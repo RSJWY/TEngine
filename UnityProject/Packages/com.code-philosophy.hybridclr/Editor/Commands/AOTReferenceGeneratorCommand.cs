@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-﻿using HybridCLR.CodeGen.AOT;
+using HybridCLR.CodeGen.AOT;
 using HybridCLR.Meta;
 
 using HybridCLR.Utils;
@@ -69,7 +69,7 @@ namespace HybridCLR.Commands
         /// Calculate generic references in hot update code, but exclude existing generic references in AOT
         /// </summary>
         /// <param name="target"></param>
-        /// 
+        ///
         public static void GeneratedAOTGenericReferenceExcludeExistsAOTClassAndMethods(BuildTarget target)
         {
 

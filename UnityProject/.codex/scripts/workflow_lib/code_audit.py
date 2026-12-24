@@ -70,7 +70,7 @@ def _rel_posix(path: Path, root: Path) -> str:
 
 def _is_excluded_path(rel_posix: str) -> bool:
     parts = Path(rel_posix).parts
-    if any(part in EXCLUDED_DIR_PARTS for part in parts):
+    if any(part in EXCLUDED_DIR_PARTS or part.endswith("~") for part in parts):
         return True
     if rel_posix.endswith(".g.cs"):
         return True

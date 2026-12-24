@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-﻿using HybridCLR.CppCodeGen;
+using HybridCLR.CppCodeGen;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
@@ -74,6 +74,9 @@ namespace HybridCLR.CodeGen.Il2CppDef
 #elif TUANJIE_2022_3_OR_NEWER
             cw.WriteLine($"#define HYBRIDCLR_TUANJIE_VERSION 10000");
 #endif
+
+            int enableInterpreterProfiler = Settings.HybridCLRSettings.instance.enableInterpreterProfiler ? 1 : 0;
+            cw.WriteLine($"#define HYBRIDCLR_ENABLE_INTERPRETER_PROFILER {enableInterpreterProfiler}");
 
             Directory.CreateDirectory(Path.GetDirectoryName(_options.UnityVersionOutputFile));
             cw.Save(_options.UnityVersionOutputFile);

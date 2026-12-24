@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-﻿using HybridCLR.Meta;
+using HybridCLR.Meta;
 using HybridCLR.CodeGen.MethodBridge;
 using HybridCLR.Mod;
 using HybridCLR.Utils;
@@ -53,6 +53,12 @@ namespace HybridCLR.Commands
         {
             BuildTarget target = EditorUserBuildSettings.activeBuildTarget;
             GenerateMethodBridgeAndReversePInvokeWrapper(target);
+        }
+
+        public static void GenerateEmptyMethodBridgeAndReversePInvokeWrapper(BuildTarget target)
+        {
+            string outputFile = $"{SettingsUtil.GeneratedCppDir}/MethodBridge.inc";
+            GenerateMethodBridgeCppFile(new List<GenericMethod>(), new List<RawMonoPInvokeCallbackMethodInfo>(), new List<CallNativeMethodSignatureInfo>(), outputFile);
         }
 
         public static void GenerateMethodBridgeAndReversePInvokeWrapper(BuildTarget target)

@@ -62,6 +62,10 @@ namespace Obfuz4HybridCLR
             CompileDllCommand.CompileDll(target);
             Il2CppDefGeneratorCommand.GenerateIl2CppDef();
             LinkGeneratorCommand.GenerateLinkXml(target);
+            // WebGL links native code while generating stripped AOT assemblies.
+            // Bootstrap the bridge before that build, then replace it using the
+            // obfuscated hot-update assemblies below.
+            MethodBridgeGeneratorCommand.GenerateEmptyMethodBridgeAndReversePInvokeWrapper(target);
             StripAOTDllCommand.GenerateStripedAOTDlls(target);
 
             string obfuscatedHotUpdateDllPath = GetObfuscatedHotUpdateAssemblyOutputPath(target);
@@ -123,7 +127,7 @@ namespace Obfuz4HybridCLR
             var calliAnalyzer = new CalliAnalyzer(cache, hotUpdateDlls);
             calliAnalyzer.Run();
 
-            string outputFile = $"{SettingsUtil.GeneratedCppDir}/MethodBridge.cpp";
+            string outputFile = $"{SettingsUtil.GeneratedCppDir}/MethodBridge.inc";
 
             var callNativeMethodSignatures = calliAnalyzer.CalliMethodSignatures.ToList();
 

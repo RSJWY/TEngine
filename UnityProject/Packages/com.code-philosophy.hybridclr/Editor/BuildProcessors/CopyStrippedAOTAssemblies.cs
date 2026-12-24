@@ -35,49 +35,48 @@ namespace HybridCLR.BuildProcessors
 
         public int callbackOrder => 0;
 
-#if UNITY_2021_1_OR_NEWER
         public static string GetStripAssembliesDir2021(BuildTarget target)
         {
             string projectDir = SettingsUtil.ProjectDir;
             switch (target)
             {
-            case BuildTarget.StandaloneWindows:
-            case BuildTarget.StandaloneWindows64:
-            return $"{projectDir}/Library/Bee/artifacts/WinPlayerBuildProgram/ManagedStripped";
-            case BuildTarget.StandaloneLinux64:
-            return $"{projectDir}/Library/Bee/artifacts/LinuxPlayerBuildProgram/ManagedStripped";
-            case BuildTarget.WSAPlayer:
-            return $"{projectDir}/Library/Bee/artifacts/UWPPlayerBuildProgram/ManagedStripped";
-            case BuildTarget.Android:
-            return $"{projectDir}/Library/Bee/artifacts/Android/ManagedStripped";
+                case BuildTarget.StandaloneWindows:
+                case BuildTarget.StandaloneWindows64:
+                    return $"{projectDir}/Library/Bee/artifacts/WinPlayerBuildProgram/ManagedStripped";
+                case BuildTarget.StandaloneLinux64:
+                    return $"{projectDir}/Library/Bee/artifacts/LinuxPlayerBuildProgram/ManagedStripped";
+                case BuildTarget.WSAPlayer:
+                    return $"{projectDir}/Library/Bee/artifacts/UWPPlayerBuildProgram/ManagedStripped";
+                case BuildTarget.Android:
+                    return $"{projectDir}/Library/Bee/artifacts/Android/ManagedStripped";
 #if TUANJIE_2022_3_OR_NEWER
                 case BuildTarget.HMIAndroid:
                     return $"{projectDir}/Library/Bee/artifacts/HMIAndroid/ManagedStripped";
 #endif
-            case BuildTarget.iOS:
+                case BuildTarget.iOS:
 #if UNITY_TVOS
                 case BuildTarget.tvOS:
 #endif
-            return $"{projectDir}/Library/Bee/artifacts/iOS/ManagedStripped";
+                    return $"{projectDir}/Library/Bee/artifacts/iOS/ManagedStripped";
 #if UNITY_VISIONOS
                 case BuildTarget.VisionOS:
 #if UNITY_6000_0_OR_NEWER
-                return $"{projectDir}/Library/Bee/artifacts/VisionOS/ManagedStripped";
+                    return $"{projectDir}/Library/Bee/artifacts/VisionOS/ManagedStripped";
 #else
-                return $"{projectDir}/Library/Bee/artifacts/iOS/ManagedStripped";
+                    return $"{projectDir}/Library/Bee/artifacts/iOS/ManagedStripped";
 #endif
 #endif
-            case BuildTarget.WebGL:
-            return $"{projectDir}/Library/Bee/artifacts/WebGL/ManagedStripped";
-            case BuildTarget.StandaloneOSX:
-            return $"{projectDir}/Library/Bee/artifacts/MacStandalonePlayerBuildProgram/ManagedStripped";
-            case BuildTarget.PS4:
-            return $"{projectDir}/Library/Bee/artifacts/PS4PlayerBuildProgram/ManagedStripped";
-            case BuildTarget.PS5:
-            return $"{projectDir}/Library/Bee/artifacts/PS5PlayerBuildProgram/ManagedStripped";
-            case BuildTarget.GameCoreXboxOne:
-            case BuildTarget.GameCoreXboxSeries:
-            return $"{projectDir}/Library/Bee/artifacts/GameCorePlayerBuildProgram/ManagedStripped";
+                case BuildTarget.WebGL:
+                    return $"{projectDir}/Library/Bee/artifacts/WebGL/ManagedStripped";
+                case BuildTarget.StandaloneOSX:
+                    return $"{projectDir}/Library/Bee/artifacts/MacStandalonePlayerBuildProgram/ManagedStripped";
+                case BuildTarget.PS4:
+                    return $"{projectDir}/Library/Bee/artifacts/PS4PlayerBuildProgram/ManagedStripped";
+                case BuildTarget.PS5:
+                    return $"{projectDir}/Library/Bee/artifacts/PS5PlayerBuildProgram/ManagedStripped";
+                case BuildTarget.GameCoreXboxOne:
+                case BuildTarget.GameCoreXboxSeries:
+                    return $"{projectDir}/Library/Bee/artifacts/GameCorePlayerBuildProgram/ManagedStripped";
 #if UNITY_WEIXINMINIGAME
                 case BuildTarget.WeixinMiniGame:
                     return $"{projectDir}/Library/Bee/artifacts/WeixinMiniGame/ManagedStripped";
@@ -86,24 +85,10 @@ namespace HybridCLR.BuildProcessors
                 case BuildTarget.OpenHarmony:
                     return $"{projectDir}/Library/Bee/artifacts/OpenHarmonyPlayerBuildProgram/ManagedStripped";
 #endif
-            default: return "";
+                default:
+                    return "";
             }
         }
-#else
-        private string GetStripAssembliesDir2020(BuildTarget target)
-        {
-            string subPath = target == BuildTarget.Android ?
-                "assets/bin/Data/Managed" :
-                "Data/Managed/";
-            return $"{SettingsUtil.ProjectDir}/Temp/StagingArea/{subPath}";
-        }
-
-        public void OnBeforeConvertRun(BuildReport report, Il2CppBuildPipelineData data)
-        {
-            BuildTarget target = report.summary.platform;
-            CopyStripDlls(GetStripAssembliesDir2020(target), target);
-        }
-#endif
 
         public static void CopyStripDlls(string srcStripDllPath, BuildTarget target)
         {
@@ -128,14 +113,12 @@ namespace HybridCLR.BuildProcessors
 
         public void OnPostprocessBuild(BuildReport report)
         {
-#if UNITY_2021_1_OR_NEWER
             BuildTarget target = report.summary.platform;
             string srcStripDllPath = GetStripAssembliesDir2021(target);
             if (!string.IsNullOrEmpty(srcStripDllPath) && Directory.Exists(srcStripDllPath))
             {
                 CopyStripDlls(srcStripDllPath, target);
             }
-#endif
         }
 
         public void OnPreprocessBuild(BuildReport report)
